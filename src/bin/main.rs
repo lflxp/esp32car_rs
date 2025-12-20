@@ -13,6 +13,10 @@ use embassy_time::{Duration, Timer};
 use esp_hal::clock::CpuClock;
 use esp_hal::timer::timg::TimerGroup;
 use esp_hal::gpio::{Level, Output, OutputConfig};
+use esp_hal::ledc::{channel, timer, Ledc, LowSpeed, LSGlobalClkSource};
+use esp_hal::ledc::channel::ChannelIFace;
+use esp_hal::ledc::timer::TimerIFace;
+use esp_hal::gpio::DriveMode;
 use esp_radio::ble::controller::BleConnector;
 use {esp_backtrace as _, esp_println as _};
 
@@ -58,43 +62,46 @@ async fn control_led16(mut led: Output<'static>) {
 
 #[embassy_executor::task]
 async fn led_breath_task(
-    mut led: Output<'static>,
+    ledc: Ledc<'static>,
+    led_gpio: esp_hal::gpio::Output<'static>,
 ) {
-    // 软件 PWM 实现呼吸灯效果
-    // 占空比范围 0-255（表示 LED 亮度）
-    let max_duty = 255;
-    let min_duty = 0;
-    let mut duty = min_duty;
-    let mut step = 5;
+    // 使用硬件 LEDC 实现呼吸灯效果（比软件 PWM 更高效）
+    
+    // 1. 配置全局慢速时钟
+    let mut ledc = ledc;
+    ledc.set_global_slow_clock(LSGlobalClkSource::APBClk);
 
-    // 每个呼吸周期的总时间（毫秒）
-    let cycle_interval_ms = 10;
+    // 2. 配置定时器
+    let mut lstimer0 = ledc.timer::<LowSpeed>(timer::Number::Timer0);
+    lstimer0.configure(timer::config::Config {
+        duty: timer::config::Duty::Duty5Bit,
+        clock_source: timer::LSClockSource::APBClk,
+        frequency: esp_hal::time::Rate::from_khz(24),
+    }).expect("Failed to configure timer");
 
+    // 3. 配置通道
+    let mut channel0 = ledc.channel(channel::Number::Channel0, led_gpio);
+    channel0.configure(channel::config::Config {
+        timer: &lstimer0,
+        duty_pct: 10,
+        drive_mode: DriveMode::PushPull,
+    }).expect("Failed to configure channel");
+
+    // 4. 使用 PWM Fade 实现平滑的呼吸效果
     loop {
-        // 更新占空比
-        duty = (duty as i16 + step) as u8;
-
-        // 占空比超出范围时反向
-        if duty >= max_duty {
-            duty = max_duty;
-            step = -5;
-        } else if duty <= min_duty {
-            duty = min_duty;
-            step = 5;
+        // 从 0% 渐变到 100%（1000ms）
+        channel0.start_duty_fade(0, 100, 1000)
+            .expect("Failed to start duty fade");
+        while channel0.is_duty_fade_running() {
+            Timer::after(Duration::from_millis(50)).await;
         }
 
-        // 软件 PWM：根据占空比控制 LED 开关
-        // 在一个时间周期内，LED 亮的时间比例 = duty / 256
-        let on_time_us = (duty as u32 * cycle_interval_ms as u32 * 1000) / 256;
-        let off_time_us = (cycle_interval_ms as u32 * 1000) - on_time_us;
-
-        // LED 点亮
-        led.set_high();
-        Timer::after(Duration::from_micros(on_time_us as u64)).await;
-
-        // LED 熄灭
-        led.set_low();
-        Timer::after(Duration::from_micros(off_time_us as u64)).await;
+        // 从 100% 渐变到 0%（1000ms）
+        channel0.start_duty_fade(100, 0, 1000)
+            .expect("Failed to start duty fade");
+        while channel0.is_duty_fade_running() {
+            Timer::after(Duration::from_millis(50)).await;
+        }
     }
 }
 
@@ -130,9 +137,10 @@ async fn main(spawner: Spawner) -> ! {
     let led16 = Output::new(peripherals.GPIO16, Level::Low, OutputConfig::default());
     spawner.spawn(control_led16(led16)).unwrap();
     
-    // 初始化 GPIO4 用于呼吸灯效果
+    // 初始化硬件 LEDC 用于呼吸灯效果
+    let ledc = Ledc::new(peripherals.LEDC);
     let breath_led = Output::new(peripherals.GPIO18, Level::Low, OutputConfig::default());
-    spawner.spawn(led_breath_task(breath_led)).unwrap();
+    spawner.spawn(led_breath_task(ledc, breath_led)).unwrap();
     
     // TODO: Spawn some tasks
     // let _ = spawner;

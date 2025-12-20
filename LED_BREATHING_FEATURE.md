@@ -6,16 +6,28 @@
 
 ## 实现原理
 
-使用**软件 PWM（脉宽调制）** 技术实现呼吸灯效果：
+采用 **硬件 LEDC PWM** 技术实现呼吸灯效果（使用 ESP32-S3 内置的 LEDC 模块）：
 
-- **占空比范围**：0-255（0 表示 LED 完全关闭，255 表示 LED 完全点亮）
-- **动作机制**：通过快速开关 LED，控制单位时间内 LED 的亮灭时间比例
-- **周期时间**：10 毫秒为一个 PWM 周期
-- **占空比步长**：每个周期增减 5，实现平滑的渐亮和渐暗效果
+- **PWM 频率**：24 kHz（在低速定时器上）
+- **占空比范围**：0-100%（通过 PWM Fade 功能平滑过渡）
+- **Fade 机制**：使用硬件 PWM Fade 功能自动完成从一个占空比到另一个占空比的平滑过渡
+- **周期时间**：每个方向（变亮或变暗）耗时 1000ms
 
 ## 使用的引脚
 
-- **GPIO4**：连接的 LED，用于呼吸灯效果演示
+- **GPIO18**：连接的 LED，用于呼吸灯效果演示
+
+## 核心优势
+
+相比软件 PWM 的优势：
+
+| 特性 | 硬件 LEDC | 软件 PWM |
+|------|---------|---------|
+| **CPU 占用** | 极低（完全由硬件管理） | 较高（需要频繁中断） |
+| **精度** | 高精度（硬件控制） | 相对较低 |
+| **功耗** | 低 | 较高 |
+| **平滑度** | 非常平滑（硬件 Fade） | 需要软件步进 |
+| **扩展性** | 支持多个独立通道 | 受限于 CPU 资源 |
 
 ## 代码实现
 
@@ -24,38 +36,44 @@
 ```rust
 #[embassy_executor::task]
 async fn led_breath_task(
-    mut led: Output<'static>,
+    ledc: Ledc<'static>,
+    led_gpio: esp_hal::gpio::Output<'static>,
 ) {
-    let max_duty = 255;        // 最大占空比
-    let min_duty = 0;          // 最小占空比
-    let mut duty = min_duty;
-    let mut step = 5;          // 每次增减幅度
-    let cycle_interval_ms = 10; // PWM 周期（毫秒）
+    // 1. 配置全局慢速时钟
+    let mut ledc = ledc;
+    ledc.set_global_slow_clock(LSGlobalClkSource::APBClk);
 
+    // 2. 配置定时器（LowSpeed Timer 0）
+    let mut lstimer0 = ledc.timer::<LowSpeed>(timer::Number::Timer0);
+    lstimer0.configure(timer::config::Config {
+        duty: timer::config::Duty::Duty5Bit,
+        clock_source: timer::LSClockSource::APBClk,
+        frequency: esp_hal::time::Rate::from_khz(24),
+    }).expect("Failed to configure timer");
+
+    // 3. 配置通道（LowSpeed Channel 0）
+    let mut channel0 = ledc.channel(channel::Number::Channel0, led_gpio);
+    channel0.configure(channel::config::Config {
+        timer: &lstimer0,
+        duty_pct: 10,  // 初始占空比 10%
+        drive_mode: DriveMode::PushPull,
+    }).expect("Failed to configure channel");
+
+    // 4. 使用 PWM Fade 实现平滑的呼吸效果
     loop {
-        // 更新占空比
-        duty = (duty as i16 + step) as u8;
-
-        // 占空比反向判断
-        if duty >= max_duty {
-            duty = max_duty;
-            step = -5;  // 开始减暗
-        } else if duty <= min_duty {
-            duty = min_duty;
-            step = 5;   // 开始变亮
+        // 从 0% 渐变到 100%（1000ms）
+        channel0.start_duty_fade(0, 100, 1000)
+            .expect("Failed to start duty fade");
+        while channel0.is_duty_fade_running() {
+            Timer::after(Duration::from_millis(50)).await;
         }
 
-        // 计算 LED 亮的时间和灭的时间
-        let on_time_us = (duty as u32 * cycle_interval_ms as u32 * 1000) / 256;
-        let off_time_us = (cycle_interval_ms as u32 * 1000) - on_time_us;
-
-        // LED 点亮
-        led.set_high();
-        Timer::after(Duration::from_micros(on_time_us as u64)).await;
-
-        // LED 熄灭
-        led.set_low();
-        Timer::after(Duration::from_micros(off_time_us as u64)).await;
+        // 从 100% 渐变到 0%（1000ms）
+        channel0.start_duty_fade(100, 0, 1000)
+            .expect("Failed to start duty fade");
+        while channel0.is_duty_fade_running() {
+            Timer::after(Duration::from_millis(50)).await;
+        }
     }
 }
 ```
@@ -63,40 +81,45 @@ async fn led_breath_task(
 ### 初始化代码（在 main 函数中）
 
 ```rust
-// 初始化 GPIO4 用于呼吸灯效果
-let breath_led = Output::new(peripherals.GPIO4, Level::Low, OutputConfig::default());
-spawner.spawn(led_breath_task(breath_led)).unwrap();
+// 初始化硬件 LEDC 用于呼吸灯效果
+let ledc = Ledc::new(peripherals.LEDC);
+let breath_led = Output::new(peripherals.GPIO18, Level::Low, OutputConfig::default());
+spawner.spawn(led_breath_task(ledc, breath_led)).unwrap();
 ```
 
 ## 工作流程
 
-1. **初始化**：占空比从 0 开始，步长为 +5
-2. **变亮阶段**：占空比逐步增加（0 → 255），LED 逐渐变亮
-3. **变暗阶段**：占空比逐步减少（255 → 0），LED 逐渐变暗
-4. **循环**：在变亮和变暗之间无限循环
+1. **初始化 LEDC**：配置全局时钟源为 APB 时钟
+2. **配置定时器**：设置低速定时器 0，频率 24 kHz
+3. **配置通道**：绑定通道 0 到 GPIO18
+4. **Fade 循环**：
+   - 使用 `start_duty_fade` 启动占空比渐变
+   - 使用 `is_duty_fade_running` 等待渐变完成
+   - 无限循环实现连续的呼吸效果
 
 ## 性能特性
 
 | 参数 | 值 | 说明 |
 |------|-----|------|
-| **PWM 频率** | 100 Hz | 每 10ms 一个周期 |
-| **占空比步长** | 5 | 每个周期改变 5 个单位 |
-| **完整呼吸周期** | ~5 秒 | 从全暗到全亮再到全暗 |
-| **GPIO 引脚** | GPIO4 | 可根据实际需求修改 |
+| **PWM 频率** | 24 kHz | 在低速定时器上 |
+| **占空比精度** | 5 bit | 32 个离散等级 |
+| **Fade 时间** | 1000 ms | 每个方向耗时 1 秒 |
+| **完整呼吸周期** | 2 秒 | 变亮 1s + 变暗 1s |
+| **GPIO 引脚** | GPIO18 | 支持的 LEDC 通道 |
 
 ## 调整呼吸效果
 
 如需调整呼吸灯效果，可修改以下参数：
 
-- **`step`**：改变占空比增减幅度，值越小呼吸效果越平滑
-- **`cycle_interval_ms`**：改变 PWM 周期，影响呼吸速度
-- **引脚**：将 `peripherals.GPIO4` 改为其他可用的 GPIO 引脚
-
-### 示例：更平滑的呼吸效果
-
 ```rust
-let mut step = 2;           // 减小步长为 2，使呼吸更平滑
-let cycle_interval_ms = 5;  // 减小周期为 5ms，加快呼吸速度
+// 修改 Fade 时间（单位：毫秒）
+channel0.start_duty_fade(0, 100, 2000)  // 改为 2000ms（2秒）
+
+// 修改占空比范围
+channel0.start_duty_fade(20, 80, 1000)  // 从 20% 变到 80%
+
+// 修改 PWM 频率（在 configure 时）
+frequency: esp_hal::time::Rate::from_khz(48)  // 提高到 48 kHz
 ```
 
 ## 其他已有的 LED 功能
@@ -116,15 +139,31 @@ cargo build
 cargo run
 ```
 
-## 注意事项
+## 硬件连接
 
-1. **硬件要求**：GPIO4 需连接一个 LED（建议加限流电阻）
-2. **电流限制**：ESP32-S3 GPIO 的单个引脚最大输出电流为 40mA，建议使用额外的驱动电路来驱动高功率 LED
-3. **异步任务**：呼吸灯任务运行在 Embassy 异步框架中，不会阻塞其他任务的执行
+GPIO18 需要连接一个 LED 和限流电阻（推荐 220-470Ω）：
 
-## 技术细节
+```
+ESP32-S3
+GPIO18 ──┬── LED (+) ──┐
+         │             │
+         R (220-470Ω)  │
+         │             │
+        GND ───────────┴── LED (-)
+```
+
+## 技术特性
 
 - **编程语言**：Rust
 - **嵌入式框架**：Embassy
 - **硬件平台**：ESP32-S3
-- **实现方式**：软件 PWM（通过精确的异步延迟实现，无需硬件 PWM 模块）
+- **实现方式**：硬件 LEDC PWM 模块（非阻塞异步）
+- **官方参考**：基于 esp-hal 官方 LEDC 示例
+
+## 相关 API 文档
+
+- `Ledc::new()` - 创建 LEDC 驱动
+- `ledc.timer()` - 获取定时器句柄
+- `ledc.channel()` - 获取通道句柄
+- `channel.start_duty_fade()` - 启动占空比渐变
+- `channel.is_duty_fade_running()` - 检查渐变是否进行中
