@@ -19,6 +19,7 @@ use esp_hal::ledc::timer::TimerIFace;
 use esp_hal::gpio::DriveMode;
 use esp_radio::ble::controller::BleConnector;
 use {esp_backtrace as _, esp_println as _};
+// use rustdemo1::display;
 
 extern crate alloc;
 
@@ -62,34 +63,52 @@ async fn control_led16(mut led: Output<'static>) {
 
 #[embassy_executor::task]
 async fn led_breath_task(
-    ledc: Ledc<'static>,
+    mut ledc: Ledc<'static>,
     led_gpio: esp_hal::gpio::Output<'static>,
+    servo_gpio: esp_hal::gpio::Output<'static>,
 ) {
-    // 使用硬件 LEDC 实现呼吸灯效果（比软件 PWM 更高效）
+    // 使用硬件 LEDC 实现呼吸灯和舵机控制
     
     // 1. 配置全局慢速时钟
-    let mut ledc = ledc;
     ledc.set_global_slow_clock(LSGlobalClkSource::APBClk);
 
-    // 2. 配置定时器
+    // 2. 配置定时器 0 (用于呼吸灯，24kHz)
     let mut lstimer0 = ledc.timer::<LowSpeed>(timer::Number::Timer0);
     lstimer0.configure(timer::config::Config {
         duty: timer::config::Duty::Duty5Bit,
         clock_source: timer::LSClockSource::APBClk,
         frequency: esp_hal::time::Rate::from_khz(24),
-    }).expect("Failed to configure timer");
+    }).expect("Failed to configure timer 0");
 
-    // 3. 配置通道
+    // 3. 配置定时器 1 (用于舵机，50Hz)
+    let mut lstimer1 = ledc.timer::<LowSpeed>(timer::Number::Timer1);
+    lstimer1.configure(timer::config::Config {
+        duty: timer::config::Duty::Duty13Bit,
+        clock_source: timer::LSClockSource::APBClk,
+        frequency: esp_hal::time::Rate::from_hz(50),
+    }).expect("Failed to configure timer 1");
+
+    // 4. 配置通道 0 (呼吸灯)
     let mut channel0 = ledc.channel(channel::Number::Channel0, led_gpio);
     channel0.configure(channel::config::Config {
         timer: &lstimer0,
         duty_pct: 10,
         drive_mode: DriveMode::PushPull,
-    }).expect("Failed to configure channel");
+    }).expect("Failed to configure channel 0");
 
-    // 4. 使用 PWM Fade 实现平滑的呼吸效果
+    // 5. 配置通道 1 (舵机)
+    let mut servo_channel = ledc.channel(channel::Number::Channel1, servo_gpio);
+    servo_channel.configure(channel::config::Config {
+        timer: &lstimer1,
+        duty_pct: 8,
+        drive_mode: DriveMode::PushPull,
+    }).expect("Failed to configure servo channel");
+
+    esp_println::println!("Breath LED initialized on GPIO 18");
+    esp_println::println!("Servo initialized on GPIO 16 with 50Hz PWM");
+
     loop {
-        // 从 0% 渐变到 100%（1000ms）
+        // 呼吸灯效果（梯度 1000ms）
         channel0.start_duty_fade(0, 100, 1000)
             .expect("Failed to start duty fade");
         while channel0.is_duty_fade_running() {
@@ -102,6 +121,33 @@ async fn led_breath_task(
         while channel0.is_duty_fade_running() {
             Timer::after(Duration::from_millis(50)).await;
         }
+        
+        // 舵机扫描
+        // 50Hz PWM: 20ms 周期
+        // 1ms  (5%) = 0 度   → set_duty(5)
+        // 1.5ms (7.5%) = 90 度 → set_duty(8)
+        // 2ms  (10%) = 180 度 → set_duty(10)
+        
+        esp_println::println!("Servo: 0 degrees (1ms pulse width)");
+        servo_channel.set_duty(5u8).ok();
+        Timer::after(Duration::from_millis(2000)).await;
+        
+        esp_println::println!("Servo: 90 degrees (1.5ms pulse width)");
+        servo_channel.set_duty(8u8).ok();
+        Timer::after(Duration::from_millis(2000)).await;
+        
+        esp_println::println!("Servo: 180 degrees (2ms pulse width)");
+        servo_channel.set_duty(10u8).ok();
+        Timer::after(Duration::from_millis(2000)).await;
+    }
+}
+
+#[embassy_executor::task]
+async fn display_task(_i2c_ptr: usize) {
+    info!("Display task running");
+    
+    loop {
+        Timer::after(Duration::from_secs(1)).await;
     }
 }
 
@@ -131,16 +177,68 @@ async fn main(spawner: Spawner) -> ! {
             .expect("Failed to initialize Wi-Fi controller");
     let _connector = BleConnector::new(&radio_init, peripherals.BT, Default::default());
 
-    // 初始化普通 LED
+    // 初始化普通 LED (GPIO 17)
     let led = Output::new(peripherals.GPIO17, Level::Low, OutputConfig::default());
     spawner.spawn(control_led(led)).unwrap();
-    let led16 = Output::new(peripherals.GPIO16, Level::Low, OutputConfig::default());
-    spawner.spawn(control_led16(led16)).unwrap();
     
-    // 初始化硬件 LEDC 用于呼吸灯效果
+    // 初始化硬件 LEDC 用于呼吸灯效果 (GPIO 18) 和舵机控制 (GPIO 16)
     let ledc = Ledc::new(peripherals.LEDC);
     let breath_led = Output::new(peripherals.GPIO18, Level::Low, OutputConfig::default());
-    spawner.spawn(led_breath_task(ledc, breath_led)).unwrap();
+    let servo_gpio = Output::new(peripherals.GPIO16, Level::Low, OutputConfig::default());
+    spawner.spawn(led_breath_task(ledc, breath_led, servo_gpio)).unwrap();
+    
+    // ========================================
+    // 初始化 I2C 用于 SSD1306 显示屏
+    // ========================================
+    // ⚠️  重要：I2C 需要上拉电阻！
+    // 
+    // 如果程序卡在 "[INIT] Clearing buffer and attempting to display..."，
+    // 说明 I2C 通信失败。最常见的原因是缺少上拉电阻。
+    //
+    // 必须在 SDA 和 SCL 线上各焊接一个 4.7kΩ 或 10kΩ 电阻到 VCC(3.3V)：
+    //
+    //        ┌─── SDA ─── GPIO 41
+    //        │
+    //   VCC ─┼─ 4.7k Ω ─┤
+    //   3.3V │           ├─── LCD
+    //        │           │
+    //        └─ 4.7k Ω ─┼─── GPIO 42
+    //        │   SCL     │
+    //       GND ─────────┴─── GND
+    //
+    // 如果没有这两个电阻，I2C 无法工作！
+    // ========================================
+    // ESP32-S3 I2C 的硬件默认映射：
+    // I2C0: SDA=GPIO41, SCL=GPIO42（目前使用的配置）
+    // I2C1: SDA=GPIO8,  SCL=GPIO9  （可选）
+    // ========================================
+    
+    // 暂时注释显示屏 - 诊断硬件问题
+    // let i2c_freq = 100; // I2C 频率（kHz）：50, 100, 200, 400
+    // let i2c_config = esp_hal::i2c::master::Config::default()
+    //     .with_frequency(esp_hal::time::Rate::from_khz(i2c_freq));
+    
+    // match esp_hal::i2c::master::I2c::new(peripherals.I2C0, i2c_config) {
+    //     Ok(i2c) => {
+    //         esp_println::println!("I2C initialized with GPIO {} (SDA) and GPIO {} (SCL) at {} kHz", 41, 42, i2c_freq);
+    //         match display::init_display(i2c) {
+    //             Ok(mut display_inst) => {
+    //                 info!("Display initialized and displaying text");
+    //                 // 显示初始信息
+    //                 let _ = display::display_text_lines(&mut display_inst, &["SSD1306", "GPIO 41/42"]);
+    //             }
+    //             Err(_) => {
+    //                 esp_println::println!("Failed to init display");
+    //             }
+    //         }
+    //     }
+    //     Err(e) => {
+    //         esp_println::println!("Failed to create I2C: {:?}", e);
+    //     }
+    // }
+    
+    // 启动显示任务
+    // spawner.spawn(display_task(0)).unwrap();
     
     // TODO: Spawn some tasks
     // let _ = spawner;

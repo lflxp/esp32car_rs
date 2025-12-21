@@ -9,7 +9,7 @@ name = "rustdemo1"
 path = "./src/bin/main.rs"
 
 [dependencies]
-esp-hal = { version = "~1.0", features = ["defmt", "esp32s3", "unstable"] }
+esp-hal = { version = "1.0.0", features = ["defmt", "esp32s3", "unstable"] }
 
 esp-rtos = { version = "0.2.0", features = [
   "defmt",
@@ -71,6 +71,16 @@ smoltcp = { version = "0.12.0", default-features = false, features = [
 
 critical-section = "1.2.0"
 static_cell      = "2.1.1"
+
+# SSD1306 OLED display driver
+ssd1306 = "0.10.0"
+display-interface = "0.5"
+# Graphics utilities
+embedded-graphics = "0.8.1"
+# Embedded HAL for I2C trait
+embedded-hal = "1.0"
+# Rate and frequency utilities
+fugit = "0.3"
 
 
 [profile.dev]
