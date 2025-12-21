@@ -7,7 +7,7 @@
 )]
 #![deny(clippy::large_stack_frames)]
 
-use embedded_graphics::mono_font::ascii::{FONT_5X7, FONT_8X13};
+use rustdemo1::display_manager;
 use esp_hal::i2c::master::{Config, I2c};
 use defmt::info;
 use embassy_executor::Spawner;
@@ -43,9 +43,13 @@ async fn control_led(
     loop {
         esp_println::println!("LED on");
         led.set_high();
+        // 更新OLED第1、2、3行显示
+        display_manager::update_display_content("ESP32-S3 LED: ON Active", 0, 0);
         Timer::after(Duration::from_millis(500)).await;
         esp_println::println!("LED off");
         led.set_low();
+        // 更新OLED第1、2、3行显示
+        display_manager::update_display_content("ESP32-S3 LED: OFF Inactive", 0, 0);
         Timer::after(Duration::from_millis(500)).await; 
     }
 }
@@ -54,9 +58,11 @@ async fn control_led(
 async fn control_led16(mut led: Output<'static>) {
     loop {
         esp_println::println!("LED16 on");
+        display_manager::update_display_content("LED16: ON Active", 1, 0);
         led.set_high();
         Timer::after(Duration::from_millis(1000)).await;
         esp_println::println!("LED16 off");
+        display_manager::update_display_content("LED16: OFF Inactive", 1, 0);
         led.set_low();
         Timer::after(Duration::from_millis(1000)).await; 
     }
@@ -115,13 +121,14 @@ async fn led_breath_task(
         while channel0.is_duty_fade_running() {
             Timer::after(Duration::from_millis(50)).await;
         }
-
+        display_manager::update_display_content("Breath LED: Fading In +", 2, 0);
         // 从 100% 渐变到 0%（1000ms）
         channel0.start_duty_fade(100, 0, 1000)
             .expect("Failed to start duty fade");
         while channel0.is_duty_fade_running() {
             Timer::after(Duration::from_millis(50)).await;
         }
+        display_manager::update_display_content("Breath LED: Fading Out -", 2, 0);
         
         // 舵机扫描
         // 50Hz PWM: 20ms 周期
@@ -131,14 +138,17 @@ async fn led_breath_task(
         
         esp_println::println!("Servo: 0 degrees (1ms pulse width)");
         servo_channel.set_duty(5u8).ok();
+        display_manager::update_display_content("Servo Angle: 0", 1, 0);
         Timer::after(Duration::from_millis(2000)).await;
         
         esp_println::println!("Servo: 90 degrees (1.5ms pulse width)");
         servo_channel.set_duty(8u8).ok();
+        display_manager::update_display_content("Servo Angle: 90", 1, 0);
         Timer::after(Duration::from_millis(2000)).await;
         
         esp_println::println!("Servo: 180 degrees (2ms pulse width)");
         servo_channel.set_duty(10u8).ok();
+        display_manager::update_display_content("Servo Angle: 180", 1, 0);
         Timer::after(Duration::from_millis(2000)).await;
     }
 }
@@ -146,7 +156,7 @@ async fn led_breath_task(
 #[embassy_executor::task]
 async fn display_task(i2c: esp_hal::i2c::master::I2c<'static, esp_hal::Blocking>) {
     use ssd1306::{prelude::*, I2CDisplayInterface, Ssd1306};
-    use embedded_graphics::{mono_font::ascii::{FONT_5X7, FONT_5X8}, pixelcolor::BinaryColor, prelude::*, text::Text, mono_font::MonoTextStyle};
+    use embedded_graphics::{mono_font::ascii::FONT_5X8, pixelcolor::BinaryColor, prelude::*, text::Text, mono_font::MonoTextStyle};
 
     info!("Display task: Initializing SSD1306...");
     
@@ -158,37 +168,42 @@ async fn display_task(i2c: esp_hal::i2c::master::I2c<'static, esp_hal::Blocking>
     if display.init().is_ok() {
         info!("Display task: Display initialized successfully");
         
-        // 清屏
+        // 显示初始内容
         let _ = display.clear(BinaryColor::Off);
+        let style = MonoTextStyle::new(&FONT_5X8, BinaryColor::On);
+        let _ = Text::new("ESP32-S3", Point::new(0, 8), style).draw(&mut display);
+        let _ = Text::new("OLED Ready", Point::new(0, 16), style).draw(&mut display);
+        let _ = Text::new("Waiting...", Point::new(0, 24), style).draw(&mut display);
+        let _ = display.flush();
         
-        // 使用 FONT_9X15 显示第一行标题（更大的字体）
-        let text1 = "ESP32-S3";
-        let style_large = MonoTextStyle::new(&FONT_5X8, BinaryColor::On);
-        let _ = Text::new(text1, Point::new(0, 8), style_large).draw(&mut display);
-        
-        // 使用 FONT_6X10 显示第二行（中等字体）
-        let text2 = "SSD1306 OLED";
-        let style_medium = MonoTextStyle::new(&FONT_5X8, BinaryColor::On);
-        let _ = Text::new(text2, Point::new(10, 16), style_medium).draw(&mut display);
-        
-        // 显示第三行
-        let text3 = "Display OK!";
-        let _ = Text::new(text3, Point::new(20, 24), style_medium).draw(&mut display);
-        
-        let text4 = "Display OK!";
-        let _ = Text::new(text4, Point::new(30, 32), style_medium).draw(&mut display);
-        // 刷新显示
-        if let Ok(()) = display.flush() {
-            info!("Display task: Content flushed to display");
-        } else {
-            esp_println::println!("ERROR: Failed to flush display");
-        }
+        info!("Display task: Initial content displayed");
     } else {
         esp_println::println!("ERROR: Failed to initialize display");
+        return;
     }
     
+    // 主循环：定期更新显示
     loop {
-        Timer::after(Duration::from_secs(5)).await;
+        Timer::after(Duration::from_millis(200)).await;
+        
+        // 获取全局显示内容
+        let content = display_manager::get_display_content();
+        
+        // 更新OLED显示
+        let _ = display.clear(BinaryColor::Off);
+        let style = MonoTextStyle::new(&FONT_5X8, BinaryColor::On);
+        
+        // 显示四行文字（每行从各自的X位置开始）
+        for line_idx in 0..4 {
+            let text = content.line_str(line_idx);
+            if !text.is_empty() {
+                let x_pos = content.get_x_position(line_idx) as i32;
+                let y_pos = 8 + (line_idx as i32) * 8;  // Y坐标：8, 16, 24, 32
+                let _ = Text::new(text, Point::new(x_pos, y_pos), style).draw(&mut display);
+            }
+        }
+        
+        let _ = display.flush();
     }
 }
 
@@ -219,20 +234,24 @@ async fn main(spawner: Spawner) -> ! {
     let _connector = BleConnector::new(&radio_init, peripherals.BT, Default::default());
 
     // 初始化普通 LED (GPIO 17)
-    let led = Output::new(peripherals.GPIO17, Level::Low, OutputConfig::default());
+    let led = Output::new(peripherals.GPIO1, Level::Low, OutputConfig::default());
     spawner.spawn(control_led(led)).unwrap();
     
     // 初始化硬件 LEDC 用于呼吸灯效果 (GPIO 18) 和舵机控制 (GPIO 16)
     let ledc = Ledc::new(peripherals.LEDC);
-    let breath_led = Output::new(peripherals.GPIO18, Level::Low, OutputConfig::default());
-    let servo_gpio = Output::new(peripherals.GPIO16, Level::Low, OutputConfig::default());
+    let breath_led = Output::new(peripherals.GPIO3, Level::Low, OutputConfig::default());
+    let servo_gpio = Output::new(peripherals.GPIO17, Level::Low, OutputConfig::default());
     spawner.spawn(led_breath_task(ledc, breath_led, servo_gpio)).unwrap();
 
+    // let i2c = I2c::new(peripherals.I2C0, Config::default())
+    //     .expect("Failed to initialize I2C")
+    //     .with_sda(peripherals.GPIO41)
+    //     .with_scl(peripherals.GPIO42);
+    
     let i2c = I2c::new(peripherals.I2C0, Config::default())
         .expect("Failed to initialize I2C")
-        .with_sda(peripherals.GPIO41)
-        .with_scl(peripherals.GPIO42);
-    
+        .with_sda(peripherals.GPIO47)
+        .with_scl(peripherals.GPIO21);
     esp_println::println!("I2C initialized successfully on GPIO41(SDA) and GPIO42(SCL)");
     
     // 启动显示任务
