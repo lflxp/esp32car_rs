@@ -7,6 +7,8 @@
 )]
 #![deny(clippy::large_stack_frames)]
 
+use embedded_graphics::mono_font::ascii::{FONT_5X7, FONT_8X13};
+use esp_hal::i2c::master::{Config, I2c};
 use defmt::info;
 use embassy_executor::Spawner;
 use embassy_time::{Duration, Timer};
@@ -19,7 +21,6 @@ use esp_hal::ledc::timer::TimerIFace;
 use esp_hal::gpio::DriveMode;
 use esp_radio::ble::controller::BleConnector;
 use {esp_backtrace as _, esp_println as _};
-// use rustdemo1::display;
 
 extern crate alloc;
 
@@ -143,11 +144,51 @@ async fn led_breath_task(
 }
 
 #[embassy_executor::task]
-async fn display_task(_i2c_ptr: usize) {
-    info!("Display task running");
+async fn display_task(i2c: esp_hal::i2c::master::I2c<'static, esp_hal::Blocking>) {
+    use ssd1306::{prelude::*, I2CDisplayInterface, Ssd1306};
+    use embedded_graphics::{mono_font::ascii::{FONT_5X7, FONT_5X8}, pixelcolor::BinaryColor, prelude::*, text::Text, mono_font::MonoTextStyle};
+
+    info!("Display task: Initializing SSD1306...");
+    
+    let interface = I2CDisplayInterface::new(i2c);
+    let mut display = Ssd1306::new(interface, DisplaySize128x32, DisplayRotation::Rotate0)
+        .into_buffered_graphics_mode();
+    
+    info!("Display task: Display object created, initializing...");
+    if display.init().is_ok() {
+        info!("Display task: Display initialized successfully");
+        
+        // 清屏
+        let _ = display.clear(BinaryColor::Off);
+        
+        // 使用 FONT_9X15 显示第一行标题（更大的字体）
+        let text1 = "ESP32-S3";
+        let style_large = MonoTextStyle::new(&FONT_5X8, BinaryColor::On);
+        let _ = Text::new(text1, Point::new(0, 8), style_large).draw(&mut display);
+        
+        // 使用 FONT_6X10 显示第二行（中等字体）
+        let text2 = "SSD1306 OLED";
+        let style_medium = MonoTextStyle::new(&FONT_5X8, BinaryColor::On);
+        let _ = Text::new(text2, Point::new(10, 16), style_medium).draw(&mut display);
+        
+        // 显示第三行
+        let text3 = "Display OK!";
+        let _ = Text::new(text3, Point::new(20, 24), style_medium).draw(&mut display);
+        
+        let text4 = "Display OK!";
+        let _ = Text::new(text4, Point::new(30, 32), style_medium).draw(&mut display);
+        // 刷新显示
+        if let Ok(()) = display.flush() {
+            info!("Display task: Content flushed to display");
+        } else {
+            esp_println::println!("ERROR: Failed to flush display");
+        }
+    } else {
+        esp_println::println!("ERROR: Failed to initialize display");
+    }
     
     loop {
-        Timer::after(Duration::from_secs(1)).await;
+        Timer::after(Duration::from_secs(5)).await;
     }
 }
 
@@ -186,62 +227,16 @@ async fn main(spawner: Spawner) -> ! {
     let breath_led = Output::new(peripherals.GPIO18, Level::Low, OutputConfig::default());
     let servo_gpio = Output::new(peripherals.GPIO16, Level::Low, OutputConfig::default());
     spawner.spawn(led_breath_task(ledc, breath_led, servo_gpio)).unwrap();
+
+    let i2c = I2c::new(peripherals.I2C0, Config::default())
+        .expect("Failed to initialize I2C")
+        .with_sda(peripherals.GPIO41)
+        .with_scl(peripherals.GPIO42);
     
-    // ========================================
-    // 初始化 I2C 用于 SSD1306 显示屏
-    // ========================================
-    // ⚠️  重要：I2C 需要上拉电阻！
-    // 
-    // 如果程序卡在 "[INIT] Clearing buffer and attempting to display..."，
-    // 说明 I2C 通信失败。最常见的原因是缺少上拉电阻。
-    //
-    // 必须在 SDA 和 SCL 线上各焊接一个 4.7kΩ 或 10kΩ 电阻到 VCC(3.3V)：
-    //
-    //        ┌─── SDA ─── GPIO 41
-    //        │
-    //   VCC ─┼─ 4.7k Ω ─┤
-    //   3.3V │           ├─── LCD
-    //        │           │
-    //        └─ 4.7k Ω ─┼─── GPIO 42
-    //        │   SCL     │
-    //       GND ─────────┴─── GND
-    //
-    // 如果没有这两个电阻，I2C 无法工作！
-    // ========================================
-    // ESP32-S3 I2C 的硬件默认映射：
-    // I2C0: SDA=GPIO41, SCL=GPIO42（目前使用的配置）
-    // I2C1: SDA=GPIO8,  SCL=GPIO9  （可选）
-    // ========================================
-    
-    // 暂时注释显示屏 - 诊断硬件问题
-    // let i2c_freq = 100; // I2C 频率（kHz）：50, 100, 200, 400
-    // let i2c_config = esp_hal::i2c::master::Config::default()
-    //     .with_frequency(esp_hal::time::Rate::from_khz(i2c_freq));
-    
-    // match esp_hal::i2c::master::I2c::new(peripherals.I2C0, i2c_config) {
-    //     Ok(i2c) => {
-    //         esp_println::println!("I2C initialized with GPIO {} (SDA) and GPIO {} (SCL) at {} kHz", 41, 42, i2c_freq);
-    //         match display::init_display(i2c) {
-    //             Ok(mut display_inst) => {
-    //                 info!("Display initialized and displaying text");
-    //                 // 显示初始信息
-    //                 let _ = display::display_text_lines(&mut display_inst, &["SSD1306", "GPIO 41/42"]);
-    //             }
-    //             Err(_) => {
-    //                 esp_println::println!("Failed to init display");
-    //             }
-    //         }
-    //     }
-    //     Err(e) => {
-    //         esp_println::println!("Failed to create I2C: {:?}", e);
-    //     }
-    // }
+    esp_println::println!("I2C initialized successfully on GPIO41(SDA) and GPIO42(SCL)");
     
     // 启动显示任务
-    // spawner.spawn(display_task(0)).unwrap();
-    
-    // TODO: Spawn some tasks
-    // let _ = spawner;
+    spawner.spawn(display_task(i2c)).unwrap();
     spawner.spawn(run()).unwrap();
 
     loop {
