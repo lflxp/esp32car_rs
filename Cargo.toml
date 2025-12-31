@@ -82,7 +82,6 @@ embedded-hal = "1.0"
 # Rate and frequency utilities
 fugit = "0.3"
 
-
 [profile.dev]
 # Rust debug is too slow.
 # For debug builds always builds with some optimization

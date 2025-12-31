@@ -19,7 +19,7 @@ use esp_hal::ledc::{channel, timer, Ledc, LowSpeed, LSGlobalClkSource};
 use esp_hal::ledc::channel::ChannelIFace;
 use esp_hal::ledc::timer::TimerIFace;
 use esp_hal::gpio::DriveMode;
-use esp_radio::ble::controller::BleConnector;
+// use esp_radio::ble::controller::BleConnector;
 use {esp_backtrace as _, esp_println as _};
 
 extern crate alloc;
@@ -45,12 +45,12 @@ async fn control_led(
         led.set_high();
         // 更新OLED第1、2、3行显示
         display_manager::update_display_content("AESP32-S3 LED: ON Active", 0, 0);
-        Timer::after(Duration::from_millis(500)).await;
+        Timer::after(Duration::from_millis(1500)).await;
         esp_println::println!("LED off");
         led.set_low();
         // 更新OLED第1、2、3行显示
         display_manager::update_display_content("BESP32-S3 LED: OFF Inactive", 0, 0);
-        Timer::after(Duration::from_millis(500)).await; 
+        Timer::after(Duration::from_millis(1500)).await; 
     }
 }
 
@@ -227,31 +227,35 @@ async fn main(spawner: Spawner) -> ! {
 
     info!("Embassy initialized!");
 
-    let radio_init = esp_radio::init().expect("Failed to initialize Wi-Fi/BLE controller");
-    let (mut _wifi_controller, _interfaces) =
-        esp_radio::wifi::new(&radio_init, peripherals.WIFI, Default::default())
-            .expect("Failed to initialize Wi-Fi controller");
-    let _connector = BleConnector::new(&radio_init, peripherals.BT, Default::default());
+    // let radio_init = esp_radio::init().expect("Failed to initialize Wi-Fi/BLE controller");
+    // let (mut _wifi_controller, _interfaces) =
+    //     esp_radio::wifi::new(&radio_init, peripherals.WIFI, Default::default())
+    //         .expect("Failed to initialize Wi-Fi controller");
+    // let _connector = BleConnector::new(&radio_init, peripherals.BT, Default::default());
 
     // 初始化普通 LED (GPIO 17)
-    let led = Output::new(peripherals.GPIO1, Level::Low, OutputConfig::default());
+    let led = Output::new(peripherals.GPIO4, Level::Low, OutputConfig::default());
     spawner.spawn(control_led(led)).unwrap();
     
     // 初始化硬件 LEDC 用于呼吸灯效果 (GPIO 18) 和舵机控制 (GPIO 16)
     let ledc = Ledc::new(peripherals.LEDC);
-    let breath_led = Output::new(peripherals.GPIO3, Level::Low, OutputConfig::default());
+    let breath_led = Output::new(peripherals.GPIO9, Level::Low, OutputConfig::default());
     let servo_gpio = Output::new(peripherals.GPIO17, Level::Low, OutputConfig::default());
     spawner.spawn(led_breath_task(ledc, breath_led, servo_gpio)).unwrap();
 
-    // let i2c = I2c::new(peripherals.I2C0, Config::default())
-    //     .expect("Failed to initialize I2C")
-    //     .with_sda(peripherals.GPIO41)
-    //     .with_scl(peripherals.GPIO42);
-    
+    // 0.96寸 OLED 使用 GPIO41(SDA) 和 GPIO42(SCL)
+    // 128x32 分辨率 SSD1306 OLED 显示屏
     let i2c = I2c::new(peripherals.I2C0, Config::default())
         .expect("Failed to initialize I2C")
-        .with_sda(peripherals.GPIO47)
-        .with_scl(peripherals.GPIO21);
+        .with_sda(peripherals.GPIO41)
+        .with_scl(peripherals.GPIO42);
+    
+    // 0.96寸 OLED 使用 GPIO47(SDA) 和 GPIO21(SCL)
+    // 128x64 分辨率 SSD1306 OLED 显示屏
+    // let i2c = I2c::new(peripherals.I2C0, Config::default())
+    //     .expect("Failed to initialize I2C")
+    //     .with_sda(peripherals.GPIO47)
+    //     .with_scl(peripherals.GPIO21);
     esp_println::println!("I2C initialized successfully on GPIO41(SDA) and GPIO42(SCL)");
     
     // 启动显示任务
