@@ -44,12 +44,12 @@ async fn control_led(
         esp_println::println!("LED on");
         led.set_high();
         // 更新OLED第1、2、3行显示
-        display_manager::update_display_content("ESP32-S3 LED: ON Active", 0, 0);
+        display_manager::update_display_content("AESP32-S3 LED: ON Active", 0, 0);
         Timer::after(Duration::from_millis(500)).await;
         esp_println::println!("LED off");
         led.set_low();
         // 更新OLED第1、2、3行显示
-        display_manager::update_display_content("ESP32-S3 LED: OFF Inactive", 0, 0);
+        display_manager::update_display_content("BESP32-S3 LED: OFF Inactive", 0, 0);
         Timer::after(Duration::from_millis(500)).await; 
     }
 }
