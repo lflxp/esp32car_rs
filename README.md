@@ -214,3 +214,7 @@ fn main() -> anyhow::Result<()> {
 使用 core::ptr::addr_of_mut! 安全地处理静态可变引用
 清理了未使用的导入 (smart_led_buffer 和 Instant)
 程序现在正常运行，RGB LED、OLED 显示、舵机控制等功能都在正常工作！
+
+# WIFI
+
+https://www.youtube.com/watch?v=tx_ynPOQF4w&list=PL0U7YUX2VnBFbwTi96wUB1nZzPVN3HzgS&index=2
