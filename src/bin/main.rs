@@ -7,6 +7,7 @@
 )]
 #![deny(clippy::large_stack_frames)]
 
+use esp_hal_smartled::SmartLedsAdapter;
 use rustdemo1::display_manager;
 use esp_hal::i2c::master::{Config, I2c};
 use defmt::info;
@@ -19,8 +20,11 @@ use esp_hal::ledc::{channel, timer, Ledc, LowSpeed, LSGlobalClkSource};
 use esp_hal::ledc::channel::ChannelIFace;
 use esp_hal::ledc::timer::TimerIFace;
 use esp_hal::gpio::DriveMode;
+use esp_hal::rmt::Rmt;
+use esp_hal::time::Rate;
 // use esp_radio::ble::controller::BleConnector;
 use {esp_backtrace as _, esp_println as _};
+use smart_leds::{RGB8, SmartLedsWrite as _};
 
 extern crate alloc;
 
@@ -67,6 +71,31 @@ async fn control_led16(mut led: Output<'static>) {
         Timer::after(Duration::from_millis(1000)).await; 
     }
 }
+
+#[embassy_executor::task]
+async fn rgb_led(mut led: SmartLedsAdapter<'static, 25>) {
+    const LEVEL: u8 = 10;
+    let mut color = RGB8::default();
+    color.r = LEVEL;
+    loop {
+        // esp_println::println!("LED16 on");
+        // display_manager::update_display_content("LED16: ON Active", 1, 0);
+        // led.set_high();
+        // Timer::after(Duration::from_millis(1000)).await;
+        // esp_println::println!("LED16 off");
+        // display_manager::update_display_content("LED16: OFF Inactive", 1, 0);
+        // led.set_low();
+        // Timer::after(Duration::from_millis(1000)).await; 
+        led.write([color].into_iter()).unwrap();
+        Timer::after(Duration::from_millis(1_000)).await;
+
+        let tmp = color.r;
+        color.r = color.b;
+        color.b = color.g;
+        color.g = tmp;
+    }
+}
+
 
 #[embassy_executor::task]
 async fn led_breath_task(
@@ -262,9 +291,19 @@ async fn main(spawner: Spawner) -> ! {
     spawner.spawn(display_task(i2c)).unwrap();
     spawner.spawn(run()).unwrap();
 
+    // rgb
+    let rmt = Rmt::new(peripherals.RMT,  Rate::from_mhz(80)).unwrap();
+    static mut BUFFER: [esp_hal::rmt::PulseCode; 25] = [esp_hal::rmt::PulseCode(0); 25];
+    let led = unsafe { 
+        let buffer_ref = &mut *core::ptr::addr_of_mut!(BUFFER);
+        SmartLedsAdapter::new(rmt.channel0, peripherals.GPIO48, buffer_ref)
+    };
+
+    spawner.spawn(rgb_led(led)).unwrap();
+    
     loop {
         info!("Hello world!");
-        Timer::after(Duration::from_secs(1)).await;
+        Timer::after(Duration::from_millis(1_000)).await;
     }
 
     // for inspiration have a look at the examples at https://github.com/esp-rs/esp-hal/tree/esp-hal-v~1.0/examples

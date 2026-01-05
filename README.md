@@ -199,3 +199,18 @@ fn main() -> anyhow::Result<()> {
    * 屏幕翻转：修改DisplayRotation为Rotate90/Rotate180/Rotate270。
    
 此示例覆盖了0.96寸SSD1306 OLED的核心驱动能力，可直接适配ESP32开发板，且代码结构清晰，便于扩展其他功能。
+
+# RGB 
+
+1. cargo add smart-leds
+<!-- 2. cargo add esp-hal-smartled --features esp32s3 --git "https://github.com/esp-rs/esp-hal-community.git" --rev "444bd6b57dff8eac2f9de5288d8fba67d6468119" -->
+3. cargo add esp-hal-smartled
+
+✅ 修复内容：
+
+将 esp-hal-smartled 从 git 依赖改为 crates.io 的 0.17.0 版本（兼容 esp-hal 1.0.0）
+删除了无效的 rgb_led 任务函数
+修正了 SmartLedsAdapter 的初始化方式，使用正确的 buffer 语法
+使用 core::ptr::addr_of_mut! 安全地处理静态可变引用
+清理了未使用的导入 (smart_led_buffer 和 Instant)
+程序现在正常运行，RGB LED、OLED 显示、舵机控制等功能都在正常工作！

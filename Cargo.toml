@@ -81,6 +81,8 @@ embedded-graphics = "0.8.1"
 embedded-hal = "1.0"
 # Rate and frequency utilities
 fugit = "0.3"
+smart-leds = "0.4.0"
+esp-hal-smartled = "0.17.0"
 
 [profile.dev]
 # Rust debug is too slow.
