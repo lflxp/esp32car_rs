@@ -22,9 +22,25 @@ use esp_hal::ledc::timer::TimerIFace;
 use esp_hal::gpio::DriveMode;
 use esp_hal::rmt::Rmt;
 use esp_hal::time::Rate;
+use esp_hal::{
+    rng::Rng
+};
+use esp_radio::ble::controller::BleConnector;
+// use blocking_network_stack::Stack;
+use esp_radio::wifi::{ClientConfig, ModeConfig, ScanConfig};
+
 // use esp_radio::ble::controller::BleConnector;
 use {esp_backtrace as _, esp_println as _};
 use smart_leds::{RGB8, SmartLedsWrite as _};
+
+use smoltcp::{
+    iface::{SocketSet, SocketStorage},
+    wire::{DhcpOption, IpAddress},
+};
+
+
+const SSID: &str = "newifi_7584";
+const PASSWORD: &str = "17338385658";
 
 extern crate alloc;
 
@@ -257,6 +273,76 @@ async fn main(spawner: Spawner) -> ! {
     esp_rtos::start(timg0.timer0);
 
     info!("Embassy initialized!");
+
+    // WIFI配置
+    let radio_init = esp_radio::init().expect("Failed to initialize Wi-Fi/BLE controller");
+    let (mut _wifi_controller, _interfaces) =
+        esp_radio::wifi::new(&radio_init, peripherals.WIFI, Default::default())
+            .expect("Failed to initialize Wi-Fi controller");
+    let _connector = BleConnector::new(&radio_init, peripherals.BT, Default::default());
+
+    // Wait for getting an ip address
+    // let rng = Rng::new();
+    // let now = || time::Instant::now().duration_since_epoch().as_millis();
+    // let stack = Stack::new(iface, device, socket_set, now, rng.random());
+
+    _wifi_controller
+        .set_power_saving(esp_radio::wifi::PowerSaveMode::None)
+        .unwrap();
+
+    // ANCHOR: client_config_start
+    let client_config = ModeConfig::Client(
+        ClientConfig::default()
+            .with_ssid(SSID.into())
+            .with_password(PASSWORD.into()),
+    );
+    let res = _wifi_controller.set_config(&client_config);
+    info!("wifi_set_configuration returned {:?}", res);
+    // ANCHOR_END: client_config_end
+
+    // ANCHOR: wifi_connect
+    _wifi_controller.start().unwrap();
+    info!("Is wifi started: {:?}", _wifi_controller.is_started());
+
+    info!("Start Wifi Scan");
+    let scan_config = ScanConfig::default().with_max(10);
+    let res = _wifi_controller.scan_with_config(scan_config).unwrap();
+    for ap in res {
+        info!("{:?}", ap);
+    }
+
+    info!("{:?}", _wifi_controller.capabilities());
+    info!("wifi_connect {:?}", _wifi_controller.connect());
+
+    // Wait to get connected
+    info!("Wait to get connected");
+    loop {
+        match _wifi_controller.is_connected() {
+            Ok(true) => break,
+            Ok(false) => {}
+            Err(err) => {
+                info!("{:?}", err);
+                loop {}
+            }
+        }
+    }
+    info!("{:?}", _wifi_controller.is_connected());
+    // ANCHOR_END: wifi_connect
+
+    // ANCHOR: ip
+    // wait for getting an ip address
+    // info!("Wait to get an ip address");
+    // loop {
+    //     stack.work();
+
+    //     if stack.is_iface_up() {
+    //         info!("got ip {:?}", stack.get_ip_info());
+    //         break;
+    //     }
+    // }
+    // ANCHOR_END: ip
+
+    info!("Start busy loop on main");
 
     // let radio_init = esp_radio::init().expect("Failed to initialize Wi-Fi/BLE controller");
     // let (mut _wifi_controller, _interfaces) =

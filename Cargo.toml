@@ -83,6 +83,7 @@ embedded-hal = "1.0"
 fugit = "0.3"
 smart-leds = "0.4.0"
 esp-hal-smartled = "0.17.0"
+# blocking-network-stack = { git = "https://github.com/bjoernQ/blocking-network-stack.git", rev = "b3ecefc222d8806edd221f266999ca339c52d34e" }
 
 [profile.dev]
 # Rust debug is too slow.
