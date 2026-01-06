@@ -166,12 +166,14 @@ async fn led_breath_task(
         // 2ms  (10%) = 180 度 → set_duty(10)
         
         esp_println::println!("Servo: 0 degrees (1ms pulse width)");
-        servo_channel.set_duty(5u8).ok();
+        // servo_channel.set_duty(5u8).ok();
+        servo_channel.set_duty_hw(410).ok();
         display_manager::update_display_content("Servo Angle: 0", 1, 0);
         Timer::after(Duration::from_millis(2000)).await;
         
         esp_println::println!("Servo: 90 degrees (1.5ms pulse width)");
-        servo_channel.set_duty(8u8).ok();
+        // servo_channel.set_duty(8u8).ok();
+        servo_channel.set_duty_hw(614).ok();
         display_manager::update_display_content("Servo Angle: 90", 1, 0);
         Timer::after(Duration::from_millis(2000)).await;
         
@@ -277,7 +279,8 @@ async fn main(spawner: Spawner) -> ! {
     let i2c = I2c::new(peripherals.I2C0, Config::default())
         .expect("Failed to initialize I2C")
         .with_sda(peripherals.GPIO41)
-        .with_scl(peripherals.GPIO42);
+        .with_scl(peripherals.GPIO42)
+        .into_async();
     
     // 0.96寸 OLED 使用 GPIO47(SDA) 和 GPIO21(SCL)
     // 128x64 分辨率 SSD1306 OLED 显示屏
@@ -293,6 +296,10 @@ async fn main(spawner: Spawner) -> ! {
 
     // rgb
     let rmt = Rmt::new(peripherals.RMT,  Rate::from_mhz(80)).unwrap();
+    // SmartLeds (RGB) 的安全性
+    // 你使用了 unsafe 块和 addr_of_mut! 来获取静态 Buffer。在 Embassy 中，这是一个标准操作，但要注意 BUFFER 的大小。25 个 PulseCode 只能驱动 一个 RGB LED（WS2812 的一个位就需要多个 Pulse）。
+    // 如果你是驱动一串 LED，Buffer 大小应该是 LED数量 * 24 + 1。
+    // 如果你只驱动板载的一个 LED，25 是够的。
     static mut BUFFER: [esp_hal::rmt::PulseCode; 25] = [esp_hal::rmt::PulseCode(0); 25];
     let led = unsafe { 
         let buffer_ref = &mut *core::ptr::addr_of_mut!(BUFFER);
