@@ -218,3 +218,5 @@ fn main() -> anyhow::Result<()> {
 # WIFI
 
 https://www.youtube.com/watch?v=tx_ynPOQF4w&list=PL0U7YUX2VnBFbwTi96wUB1nZzPVN3HzgS&index=2
+
+https://docs.espressif.com/projects/rust/no_std-training/03_6_http_client.html
