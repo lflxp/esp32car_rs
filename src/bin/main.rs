@@ -166,14 +166,14 @@ async fn led_breath_task(
         // 2ms  (10%) = 180 度 → set_duty(10)
         
         esp_println::println!("Servo: 0 degrees (1ms pulse width)");
-        // servo_channel.set_duty(5u8).ok();
-        servo_channel.set_duty_hw(410).ok();
+        servo_channel.set_duty(5u8).ok();
+        // servo_channel.set_duty_hw(410).ok();
         display_manager::update_display_content("Servo Angle: 0", 1, 0);
         Timer::after(Duration::from_millis(2000)).await;
         
         esp_println::println!("Servo: 90 degrees (1.5ms pulse width)");
-        // servo_channel.set_duty(8u8).ok();
-        servo_channel.set_duty_hw(614).ok();
+        servo_channel.set_duty(8u8).ok();
+        // servo_channel.set_duty_hw(614).ok();
         display_manager::update_display_content("Servo Angle: 90", 1, 0);
         Timer::after(Duration::from_millis(2000)).await;
         
@@ -185,7 +185,7 @@ async fn led_breath_task(
 }
 
 #[embassy_executor::task]
-async fn display_task(i2c: esp_hal::i2c::master::I2c<'static, esp_hal::Blocking>) {
+async fn display_task(i2c: esp_hal::i2c::master::I2c<'static, esp_hal::Async>) {
     use ssd1306::{prelude::*, I2CDisplayInterface, Ssd1306};
     use embedded_graphics::{mono_font::ascii::FONT_5X8, pixelcolor::BinaryColor, prelude::*, text::Text, mono_font::MonoTextStyle};
 
@@ -276,7 +276,7 @@ async fn main(spawner: Spawner) -> ! {
 
     // 0.96寸 OLED 使用 GPIO41(SDA) 和 GPIO42(SCL)
     // 128x32 分辨率 SSD1306 OLED 显示屏
-    let i2c = I2c::new(peripherals.I2C0, Config::default())
+    let i2c: I2c<'_, esp_hal::Async> = I2c::new(peripherals.I2C0, Config::default())
         .expect("Failed to initialize I2C")
         .with_sda(peripherals.GPIO41)
         .with_scl(peripherals.GPIO42)

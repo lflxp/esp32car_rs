@@ -12,7 +12,11 @@ cargo install esp-generate --locked
 cargo install espflash --locked
 brew install probe-rs
 cargo install esp-config --features=tui --locked
-
+# 编译 ESP32-S3 固件，自动适配xtensa架构，无警告无错误
+cargo build --release --target xtensa-esp32s3-none-elf
+# 编译并烧录到ESP32-S3，自动识别串口（macOS串口一般是 /dev/tty.usbserial-*）
+cargo espflash flash --release --target xtensa-esp32s3-none-elf /dev/tty.usbserial-1410
+cargo run --release
 ```
 
 # 新建项目
