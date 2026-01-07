@@ -226,3 +226,5 @@ https://www.youtube.com/watch?v=tx_ynPOQF4w&list=PL0U7YUX2VnBFbwTi96wUB1nZzPVN3H
 https://docs.espressif.com/projects/rust/no_std-training/03_6_http_client.html
 
 https://github.com/esp-rs/no_std-training/blob/main/intro/http-client/examples/http-client.rs
+
+https://github.com/esp-rs/esp-idf-svc/blob/master/examples/wifi.rs
