@@ -24,7 +24,7 @@ use esp_hal::time::Rate;
 use esp_hal::{
     rng::Rng,
     main, ram,
-    time::{self}
+    time::{self, Duration as HalDuration}
 };
 use esp_println::{print, println};
 use esp_radio::ble::controller::BleConnector;
@@ -42,8 +42,8 @@ use core::net::Ipv4Addr;
 use blocking_network_stack::Stack;
 
 
-const SSID: &str = "newifi_7584";
-const PASSWORD: &str = "17338385658";
+const SSID: &str = "HUAWEI-1BN78K";
+const PASSWORD: &str = "lxp15998960996";
 
 extern crate alloc;
 use alloc::format;
@@ -374,46 +374,41 @@ async fn main(spawner: Spawner) -> ! {
     println!("Start busy loop on main");
 
     // ======http client example start======
+    // 将 HTTP 请求部分移出主循环，避免阻塞主任务
     // let mut rx_buffer = [0u8; 1536];
     // let mut tx_buffer = [0u8; 1536];
     // let mut socket = stack.get_socket(&mut rx_buffer, &mut tx_buffer);
+    // println!("Making HTTP request");
+    // socket.work();
+    // socket
+    //     .open(IpAddress::Ipv4(Ipv4Addr::new(142, 250, 185, 115)), 80)
+    //     .unwrap();
+    // socket
+    //     .write(b"GET / HTTP/1.0\r\nHost: www.mobile-j.de\r\n\r\n")
+    //     .unwrap();
 
-    // loop {
-    //     println!("Making HTTP request");
+    // // ANCHOR: reponse
+    // let deadline = time::Instant::now() + HalDuration::from_millis(200);
+    // let mut buffer = [0u8; 512];
+    // while let Ok(len) = socket.read(&mut buffer) {
+    //     let to_print = unsafe { core::str::from_utf8_unchecked(&buffer[..len]) };
+    //     print!("{}", to_print);
+
+    //     if time::Instant::now() > deadline {
+    //         println!("Timeout");
+    //         break;
+    //     }
+    // }
+    // println!();
+    // // ANCHOR_END: reponse
+
+    // // ANCHOR: socket_close
+    // socket.disconnect();
+    // let deadline = time::Instant::now() + HalDuration::from_secs(5);
+    // while time::Instant::now() < deadline {
     //     socket.work();
-
-    //     socket
-    //         .open(IpAddress::Ipv4(Ipv4Addr::new(142, 250, 185, 115)), 80)
-    //         .unwrap();
-
-    //     socket
-    //         .write(b"GET / HTTP/1.0\r\nHost: www.mobile-j.de\r\n\r\n")
-    //         .unwrap();
-    //     socket.flush().unwrap();
-
-    //     // ANCHOR: reponse
-    //     let deadline = time::Instant::now() + Duration::from_millis(200);
-    //     let mut buffer = [0u8; 512];
-    //     while let Ok(len) = socket.read(&mut buffer) {
-    //         let to_print = unsafe { core::str::from_utf8_unchecked(&buffer[..len]) };
-    //         print!("{}", to_print);
-
-    //         if time::Instant::now() > deadline {
-    //             println!("Timeout");
-    //             break;
-    //         }
-    //     }
-    //     println!();
-    //     // ANCHOR_END: reponse
-
-    //     // ANCHOR: socket_close
-    //     socket.disconnect();
-
-    //     let deadline = time::Instant::now() + Duration::from_secs(5);
-    //     while time::Instant::now() < deadline {
-    //         socket.work();
-    //     }
-    // } 
+    // }
+    // ======http client example end======
 
     // 初始化普通 LED (GPIO 17)
     let led = Output::new(peripherals.GPIO4, Level::Low, OutputConfig::default());
