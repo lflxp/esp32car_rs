@@ -10,7 +10,6 @@
 use esp_hal_smartled::SmartLedsAdapter;
 use rustdemo1::display_manager;
 use esp_hal::i2c::master::{Config, I2c};
-use defmt::info;
 use embassy_executor::Spawner;
 use embassy_time::{Duration, Timer};
 use esp_hal::clock::CpuClock;
@@ -23,8 +22,11 @@ use esp_hal::gpio::DriveMode;
 use esp_hal::rmt::Rmt;
 use esp_hal::time::Rate;
 use esp_hal::{
-    rng::Rng
+    rng::Rng,
+    main, ram,
+    time::{self}
 };
+use esp_println::{print, println};
 use esp_radio::ble::controller::BleConnector;
 // use blocking_network_stack::Stack;
 use esp_radio::wifi::{ClientConfig, ModeConfig, ScanConfig};
@@ -32,17 +34,19 @@ use esp_radio::wifi::{ClientConfig, ModeConfig, ScanConfig};
 // use esp_radio::ble::controller::BleConnector;
 use {esp_backtrace as _, esp_println as _};
 use smart_leds::{RGB8, SmartLedsWrite as _};
-
 use smoltcp::{
     iface::{SocketSet, SocketStorage},
     wire::{DhcpOption, IpAddress},
 };
+use core::net::Ipv4Addr;
+use blocking_network_stack::Stack;
 
 
 const SSID: &str = "newifi_7584";
 const PASSWORD: &str = "17338385658";
 
 extern crate alloc;
+use alloc::format;
 
 // This creates a default app-descriptor required by the esp-idf bootloader.
 // For more information see: <https://docs.espressif.com/projects/esp-idf/en/stable/esp32/api-reference/system/app_image_format.html#application-description>
@@ -51,7 +55,7 @@ esp_bootloader_esp_idf::esp_app_desc!();
 #[embassy_executor::task]
 async fn run() {
     loop {
-        esp_println::println!("Hello world from embassy!");
+        println!("Hello world from embassy!");
         Timer::after(Duration::from_millis(1_000)).await;
     }
 }
@@ -61,12 +65,12 @@ async fn control_led(
     mut led: Output<'static>
 ) {
     loop {
-        esp_println::println!("LED on");
+        println!("LED on");
         led.set_high();
         // 更新OLED第1、2、3行显示
         display_manager::update_display_content("AESP32-S3 LED: ON Active", 0, 0);
         Timer::after(Duration::from_millis(1500)).await;
-        esp_println::println!("LED off");
+        println!("LED off");
         led.set_low();
         // 更新OLED第1、2、3行显示
         display_manager::update_display_content("BESP32-S3 LED: OFF Inactive", 0, 0);
@@ -77,11 +81,11 @@ async fn control_led(
 #[embassy_executor::task]
 async fn control_led16(mut led: Output<'static>) {
     loop {
-        esp_println::println!("LED16 on");
+        println!("LED16 on");
         display_manager::update_display_content("LED16: ON Active", 1, 0);
         led.set_high();
         Timer::after(Duration::from_millis(1000)).await;
-        esp_println::println!("LED16 off");
+        println!("LED16 off");
         display_manager::update_display_content("LED16: OFF Inactive", 1, 0);
         led.set_low();
         Timer::after(Duration::from_millis(1000)).await; 
@@ -94,11 +98,11 @@ async fn rgb_led(mut led: SmartLedsAdapter<'static, 25>) {
     let mut color = RGB8::default();
     color.r = LEVEL;
     loop {
-        // esp_println::println!("LED16 on");
+        // println!("LED16 on");
         // display_manager::update_display_content("LED16: ON Active", 1, 0);
         // led.set_high();
         // Timer::after(Duration::from_millis(1000)).await;
-        // esp_println::println!("LED16 off");
+        // println!("LED16 off");
         // display_manager::update_display_content("LED16: OFF Inactive", 1, 0);
         // led.set_low();
         // Timer::after(Duration::from_millis(1000)).await; 
@@ -156,8 +160,8 @@ async fn led_breath_task(
         drive_mode: DriveMode::PushPull,
     }).expect("Failed to configure servo channel");
 
-    esp_println::println!("Breath LED initialized on GPIO 18");
-    esp_println::println!("Servo initialized on GPIO 16 with 50Hz PWM");
+    println!("Breath LED initialized on GPIO 18");
+    println!("Servo initialized on GPIO 16 with 50Hz PWM");
 
     loop {
         // 呼吸灯效果（梯度 1000ms）
@@ -181,19 +185,19 @@ async fn led_breath_task(
         // 1.5ms (7.5%) = 90 度 → set_duty(8)
         // 2ms  (10%) = 180 度 → set_duty(10)
         
-        esp_println::println!("Servo: 0 degrees (1ms pulse width)");
+        println!("Servo: 0 degrees (1ms pulse width)");
         servo_channel.set_duty(5u8).ok();
         // servo_channel.set_duty_hw(410).ok();
         display_manager::update_display_content("Servo Angle: 0", 1, 0);
         Timer::after(Duration::from_millis(2000)).await;
         
-        esp_println::println!("Servo: 90 degrees (1.5ms pulse width)");
+        println!("Servo: 90 degrees (1.5ms pulse width)");
         servo_channel.set_duty(8u8).ok();
         // servo_channel.set_duty_hw(614).ok();
         display_manager::update_display_content("Servo Angle: 90", 1, 0);
         Timer::after(Duration::from_millis(2000)).await;
         
-        esp_println::println!("Servo: 180 degrees (2ms pulse width)");
+        println!("Servo: 180 degrees (2ms pulse width)");
         servo_channel.set_duty(10u8).ok();
         display_manager::update_display_content("Servo Angle: 180", 1, 0);
         Timer::after(Duration::from_millis(2000)).await;
@@ -205,15 +209,15 @@ async fn display_task(i2c: esp_hal::i2c::master::I2c<'static, esp_hal::Async>) {
     use ssd1306::{prelude::*, I2CDisplayInterface, Ssd1306};
     use embedded_graphics::{mono_font::ascii::FONT_5X8, pixelcolor::BinaryColor, prelude::*, text::Text, mono_font::MonoTextStyle};
 
-    info!("Display task: Initializing SSD1306...");
+    println!("Display task: Initializing SSD1306...");
     
     let interface = I2CDisplayInterface::new(i2c);
     let mut display = Ssd1306::new(interface, DisplaySize128x32, DisplayRotation::Rotate0)
         .into_buffered_graphics_mode();
     
-    info!("Display task: Display object created, initializing...");
+    println!("Display task: Display object created, initializing...");
     if display.init().is_ok() {
-        info!("Display task: Display initialized successfully");
+        println!("Display task: Display initialized successfully");
         
         // 显示初始内容
         let _ = display.clear(BinaryColor::Off);
@@ -223,9 +227,9 @@ async fn display_task(i2c: esp_hal::i2c::master::I2c<'static, esp_hal::Async>) {
         let _ = Text::new("Waiting...", Point::new(0, 24), style).draw(&mut display);
         let _ = display.flush();
         
-        info!("Display task: Initial content displayed");
+        println!("Display task: Initial content displayed");
     } else {
-        esp_println::println!("ERROR: Failed to initialize display");
+        println!("ERROR: Failed to initialize display");
         return;
     }
     
@@ -272,19 +276,32 @@ async fn main(spawner: Spawner) -> ! {
     let timg0 = TimerGroup::new(peripherals.TIMG0);
     esp_rtos::start(timg0.timer0);
 
-    info!("Embassy initialized!");
+    println!("Embassy initialized!");
 
     // WIFI配置
     let radio_init = esp_radio::init().expect("Failed to initialize Wi-Fi/BLE controller");
     let (mut _wifi_controller, _interfaces) =
         esp_radio::wifi::new(&radio_init, peripherals.WIFI, Default::default())
             .expect("Failed to initialize Wi-Fi controller");
+    let mut device = _interfaces.sta;
+    let iface = create_interface(&mut device);
     let _connector = BleConnector::new(&radio_init, peripherals.BT, Default::default());
 
+    // ANCHOR_END: wifi_config
+    let mut socket_set_entries: [SocketStorage; 3] = Default::default();
+    let mut socket_set = SocketSet::new(&mut socket_set_entries[..]);
+    let mut dhcp_socket = smoltcp::socket::dhcpv4::Socket::new();
+    // we can set a hostname here (or add other DHCP options)
+    dhcp_socket.set_outgoing_options(&[DhcpOption {
+        kind: 12,
+        data: b"esp-radio",
+    }]);
+    socket_set.add(dhcp_socket);
+
     // Wait for getting an ip address
-    // let rng = Rng::new();
-    // let now = || time::Instant::now().duration_since_epoch().as_millis();
-    // let stack = Stack::new(iface, device, socket_set, now, rng.random());
+    let rng = Rng::new();
+    let now = || time::Instant::now().duration_since_epoch().as_millis();
+    let stack = Stack::new(iface, device, socket_set, now, rng.random());
 
     _wifi_controller
         .set_power_saving(esp_radio::wifi::PowerSaveMode::None)
@@ -297,58 +314,106 @@ async fn main(spawner: Spawner) -> ! {
             .with_password(PASSWORD.into()),
     );
     let res = _wifi_controller.set_config(&client_config);
-    info!("wifi_set_configuration returned {:?}", res);
+    println!("wifi_set_configuration returned {:?}", res);
     // ANCHOR_END: client_config_end
 
     // ANCHOR: wifi_connect
     _wifi_controller.start().unwrap();
-    info!("Is wifi started: {:?}", _wifi_controller.is_started());
+    println!("Is wifi started: {:?}", _wifi_controller.is_started());
 
-    info!("Start Wifi Scan");
+    println!("Start Wifi Scan");
     let scan_config = ScanConfig::default().with_max(10);
     let res = _wifi_controller.scan_with_config(scan_config).unwrap();
     for ap in res {
-        info!("{:?}", ap);
+        println!("{:?}", ap);
     }
 
-    info!("{:?}", _wifi_controller.capabilities());
-    info!("wifi_connect {:?}", _wifi_controller.connect());
+    println!("{:?}", _wifi_controller.capabilities());
+    println!("wifi_connect {:?}", _wifi_controller.connect());
 
     // Wait to get connected
-    info!("Wait to get connected");
+    println!("Wait to get connected");
     loop {
         match _wifi_controller.is_connected() {
             Ok(true) => break,
             Ok(false) => {}
             Err(err) => {
-                info!("{:?}", err);
+                println!("Connect Wifi Error {:?}", err);
                 loop {}
             }
         }
     }
-    info!("{:?}", _wifi_controller.is_connected());
+    println!("Wifi Connected Status: {:?}", _wifi_controller.is_connected());
     // ANCHOR_END: wifi_connect
 
     // ANCHOR: ip
     // wait for getting an ip address
-    // info!("Wait to get an ip address");
-    // loop {
-    //     stack.work();
+    // println!("Wait to get an ip address");
+    loop {
+        stack.work();
 
-    //     if stack.is_iface_up() {
-    //         info!("got ip {:?}", stack.get_ip_info());
-    //         break;
-    //     }
-    // }
+        if stack.is_iface_up() {
+            match stack.get_ip_info() {
+                Err(e) => {
+                    // println!("No IP info yet");
+                    println!("Error getting IP info: {:?}", e);
+                }
+                Ok(ip_info) => {
+                    println!("Got IP {:?}!", ip_info.ip);
+                    display_manager::update_display_content(&format!("IP: {}", ip_info.ip), 3, 0);
+                    break;
+                }
+            }
+            println!("got ip {:?}", stack.get_ip_info());
+            
+            break;
+        }
+    }
     // ANCHOR_END: ip
 
-    info!("Start busy loop on main");
+    println!("Start busy loop on main");
 
-    // let radio_init = esp_radio::init().expect("Failed to initialize Wi-Fi/BLE controller");
-    // let (mut _wifi_controller, _interfaces) =
-    //     esp_radio::wifi::new(&radio_init, peripherals.WIFI, Default::default())
-    //         .expect("Failed to initialize Wi-Fi controller");
-    // let _connector = BleConnector::new(&radio_init, peripherals.BT, Default::default());
+    // ======http client example start======
+    // let mut rx_buffer = [0u8; 1536];
+    // let mut tx_buffer = [0u8; 1536];
+    // let mut socket = stack.get_socket(&mut rx_buffer, &mut tx_buffer);
+
+    // loop {
+    //     println!("Making HTTP request");
+    //     socket.work();
+
+    //     socket
+    //         .open(IpAddress::Ipv4(Ipv4Addr::new(142, 250, 185, 115)), 80)
+    //         .unwrap();
+
+    //     socket
+    //         .write(b"GET / HTTP/1.0\r\nHost: www.mobile-j.de\r\n\r\n")
+    //         .unwrap();
+    //     socket.flush().unwrap();
+
+    //     // ANCHOR: reponse
+    //     let deadline = time::Instant::now() + Duration::from_millis(200);
+    //     let mut buffer = [0u8; 512];
+    //     while let Ok(len) = socket.read(&mut buffer) {
+    //         let to_print = unsafe { core::str::from_utf8_unchecked(&buffer[..len]) };
+    //         print!("{}", to_print);
+
+    //         if time::Instant::now() > deadline {
+    //             println!("Timeout");
+    //             break;
+    //         }
+    //     }
+    //     println!();
+    //     // ANCHOR_END: reponse
+
+    //     // ANCHOR: socket_close
+    //     socket.disconnect();
+
+    //     let deadline = time::Instant::now() + Duration::from_secs(5);
+    //     while time::Instant::now() < deadline {
+    //         socket.work();
+    //     }
+    // } 
 
     // 初始化普通 LED (GPIO 17)
     let led = Output::new(peripherals.GPIO4, Level::Low, OutputConfig::default());
@@ -374,7 +439,7 @@ async fn main(spawner: Spawner) -> ! {
     //     .expect("Failed to initialize I2C")
     //     .with_sda(peripherals.GPIO47)
     //     .with_scl(peripherals.GPIO21);
-    esp_println::println!("I2C initialized successfully on GPIO41(SDA) and GPIO42(SCL)");
+    println!("I2C initialized successfully on GPIO41(SDA) and GPIO42(SCL)");
     
     // 启动显示任务
     spawner.spawn(display_task(i2c)).unwrap();
@@ -395,9 +460,30 @@ async fn main(spawner: Spawner) -> ! {
     spawner.spawn(rgb_led(led)).unwrap();
     
     loop {
-        info!("Hello world!");
+        println!("Hello world!");
         Timer::after(Duration::from_millis(1_000)).await;
     }
 
     // for inspiration have a look at the examples at https://github.com/esp-rs/esp-hal/tree/esp-hal-v~1.0/examples
+}
+
+// some smoltcp boilerplate
+fn timestamp() -> smoltcp::time::Instant {
+    smoltcp::time::Instant::from_micros(
+        esp_hal::time::Instant::now()
+            .duration_since_epoch()
+            .as_micros() as i64,
+    )
+}
+
+pub fn create_interface(device: &mut esp_radio::wifi::WifiDevice) -> smoltcp::iface::Interface {
+    // users could create multiple instances but since they only have one WifiDevice
+    // they probably can't do anything bad with that
+    smoltcp::iface::Interface::new(
+        smoltcp::iface::Config::new(smoltcp::wire::HardwareAddress::Ethernet(
+            smoltcp::wire::EthernetAddress::from_bytes(&device.mac_address()),
+        )),
+        device,
+        timestamp(),
+    )
 }
