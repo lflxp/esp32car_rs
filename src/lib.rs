@@ -2,3 +2,4 @@
 
 pub mod display_manager;
 pub mod wifi;
+pub mod haldemo;
