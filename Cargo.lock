@@ -113,7 +113,7 @@ dependencies = [
 [[package]]
 name = "blocking-network-stack"
 version = "0.1.0"
-source = "git+https://github.com/bjoernQ/blocking-network-stack.git?rev=b3ecefc222d8806edd221f266999ca339c52d34e#b3ecefc222d8806edd221f266999ca339c52d34e"
+source = "git+https://gitee.com/lflxp/blocking-network-stack.git?rev=b3ecefc222d8806edd221f266999ca339c52d34e#b3ecefc222d8806edd221f266999ca339c52d34e"
 dependencies = [
  "embedded-io 0.6.1",
  "heapless 0.8.0",
