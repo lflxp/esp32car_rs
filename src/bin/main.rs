@@ -8,7 +8,7 @@
 #![deny(clippy::large_stack_frames)]
 
 use esp_hal_smartled::SmartLedsAdapter;
-use rustdemo1::display_manager;
+use rustdemo1::{display_manager, wifi};
 use esp_hal::i2c::master::{Config, I2c};
 use embassy_executor::Spawner;
 use embassy_time::{Duration, Timer};
@@ -21,32 +21,22 @@ use esp_hal::ledc::timer::TimerIFace;
 use esp_hal::gpio::DriveMode;
 use esp_hal::rmt::Rmt;
 use esp_hal::time::Rate;
-use esp_hal::{
-    rng::Rng,
-    main, ram,
-    time::{self, Duration as HalDuration}
-};
-use esp_println::{print, println};
-use esp_radio::ble::controller::BleConnector;
+
+use esp_println::{println};
 // use blocking_network_stack::Stack;
-use esp_radio::wifi::{ClientConfig, ModeConfig, ScanConfig};
 
 // use esp_radio::ble::controller::BleConnector;
 use {esp_backtrace as _, esp_println as _};
 use smart_leds::{RGB8, SmartLedsWrite as _};
-use smoltcp::{
-    iface::{SocketSet, SocketStorage},
-    wire::{DhcpOption, IpAddress},
-};
-use core::net::Ipv4Addr;
-use blocking_network_stack::Stack;
-
-
-const SSID: &str = "HUAWEI-1BN78K";
-const PASSWORD: &str = "lxp15998960996";
-
 extern crate alloc;
 use alloc::format;
+
+
+// const SSID: &str = "HUAWEI-1BN78K";
+// const PASSWORD: &str = "lxp15998960996";
+
+const SSID: &str = "newifi_7584";
+const PASSWORD: &str = "17338385658";
 
 // This creates a default app-descriptor required by the esp-idf bootloader.
 // For more information see: <https://docs.espressif.com/projects/esp-idf/en/stable/esp32/api-reference/system/app_image_format.html#application-description>
@@ -273,103 +263,29 @@ async fn main(spawner: Spawner) -> ! {
     // COEX needs more RAM - so we've added some more
     esp_alloc::heap_allocator!(size: 64 * 1024);
 
-    let timg0 = TimerGroup::new(peripherals.TIMG0);
+    // Extract peripherals
+    let wifi_peripheral = peripherals.WIFI;
+    let timg0_peripheral = peripherals.TIMG0;
+    let gpio4 = peripherals.GPIO4;
+    let gpio9 = peripherals.GPIO9;
+    let gpio17 = peripherals.GPIO17;
+    let gpio41 = peripherals.GPIO41;
+    let gpio42 = peripherals.GPIO42;
+    let gpio48 = peripherals.GPIO48;
+    let i2c0 = peripherals.I2C0;
+    let ledc_peripheral = peripherals.LEDC;
+    let rmt_peripheral = peripherals.RMT;
+
+    let timg0 = TimerGroup::new(timg0_peripheral);
     esp_rtos::start(timg0.timer0);
 
     println!("Embassy initialized!");
 
     // WIFI配置
-    let radio_init = esp_radio::init().expect("Failed to initialize Wi-Fi/BLE controller");
-    let (mut _wifi_controller, _interfaces) =
-        esp_radio::wifi::new(&radio_init, peripherals.WIFI, Default::default())
-            .expect("Failed to initialize Wi-Fi controller");
-    let mut device = _interfaces.sta;
-    let iface = create_interface(&mut device);
-    let _connector = BleConnector::new(&radio_init, peripherals.BT, Default::default());
-
-    // ANCHOR_END: wifi_config
-    let mut socket_set_entries: [SocketStorage; 3] = Default::default();
-    let mut socket_set = SocketSet::new(&mut socket_set_entries[..]);
-    let mut dhcp_socket = smoltcp::socket::dhcpv4::Socket::new();
-    // we can set a hostname here (or add other DHCP options)
-    dhcp_socket.set_outgoing_options(&[DhcpOption {
-        kind: 12,
-        data: b"esp-radio",
-    }]);
-    socket_set.add(dhcp_socket);
-
-    // Wait for getting an ip address
-    let rng = Rng::new();
-    let now = || time::Instant::now().duration_since_epoch().as_millis();
-    let stack = Stack::new(iface, device, socket_set, now, rng.random());
-
-    _wifi_controller
-        .set_power_saving(esp_radio::wifi::PowerSaveMode::None)
-        .unwrap();
-
-    // ANCHOR: client_config_start
-    let client_config = ModeConfig::Client(
-        ClientConfig::default()
-            .with_ssid(SSID.into())
-            .with_password(PASSWORD.into()),
-    );
-    let res = _wifi_controller.set_config(&client_config);
-    println!("wifi_set_configuration returned {:?}", res);
-    // ANCHOR_END: client_config_end
-
-    // ANCHOR: wifi_connect
-    _wifi_controller.start().unwrap();
-    println!("Is wifi started: {:?}", _wifi_controller.is_started());
-
-    println!("Start Wifi Scan");
-    let scan_config = ScanConfig::default().with_max(10);
-    let res = _wifi_controller.scan_with_config(scan_config).unwrap();
-    for ap in res {
-        println!("{:?}", ap);
-    }
-
-    println!("{:?}", _wifi_controller.capabilities());
-    println!("wifi_connect {:?}", _wifi_controller.connect());
-
-    // Wait to get connected
-    println!("Wait to get connected");
-    loop {
-        match _wifi_controller.is_connected() {
-            Ok(true) => break,
-            Ok(false) => {}
-            Err(err) => {
-                println!("Connect Wifi Error {:?}", err);
-                loop {}
-            }
-        }
-    }
-    println!("Wifi Connected Status: {:?}", _wifi_controller.is_connected());
-    // ANCHOR_END: wifi_connect
-
-    // ANCHOR: ip
-    // wait for getting an ip address
-    // println!("Wait to get an ip address");
-    loop {
-        stack.work();
-
-        if stack.is_iface_up() {
-            match stack.get_ip_info() {
-                Err(e) => {
-                    // println!("No IP info yet");
-                    println!("Error getting IP info: {:?}", e);
-                }
-                Ok(ip_info) => {
-                    println!("Got IP {:?}!", ip_info.ip);
-                    display_manager::update_display_content(&format!("IP: {}", ip_info.ip), 3, 0);
-                    break;
-                }
-            }
-            println!("got ip {:?}", stack.get_ip_info());
-            
-            break;
-        }
-    }
-    // ANCHOR_END: ip
+    display_manager::update_display_content("Connecting to WiFi...", 0, 0);
+    display_manager::update_display_content(&format!("SSID: {}", SSID), 1, 0);
+    display_manager::update_display_content(&format!("Password: {}", PASSWORD), 2, 0);
+    wifi::wifi_connect(SSID, PASSWORD, wifi_peripheral);
 
     println!("Start busy loop on main");
 
@@ -411,21 +327,21 @@ async fn main(spawner: Spawner) -> ! {
     // ======http client example end======
 
     // 初始化普通 LED (GPIO 17)
-    let led = Output::new(peripherals.GPIO4, Level::Low, OutputConfig::default());
+    let led = Output::new(gpio4, Level::Low, OutputConfig::default());
     spawner.spawn(control_led(led)).unwrap();
     
     // 初始化硬件 LEDC 用于呼吸灯效果 (GPIO 18) 和舵机控制 (GPIO 16)
-    let ledc = Ledc::new(peripherals.LEDC);
-    let breath_led = Output::new(peripherals.GPIO9, Level::Low, OutputConfig::default());
-    let servo_gpio = Output::new(peripherals.GPIO17, Level::Low, OutputConfig::default());
+    let ledc = Ledc::new(ledc_peripheral);
+    let breath_led = Output::new(gpio9, Level::Low, OutputConfig::default());
+    let servo_gpio = Output::new(gpio17, Level::Low, OutputConfig::default());
     spawner.spawn(led_breath_task(ledc, breath_led, servo_gpio)).unwrap();
 
     // 0.96寸 OLED 使用 GPIO41(SDA) 和 GPIO42(SCL)
     // 128x32 分辨率 SSD1306 OLED 显示屏
-    let i2c: I2c<'_, esp_hal::Async> = I2c::new(peripherals.I2C0, Config::default())
+    let i2c: I2c<'_, esp_hal::Async> = I2c::new(i2c0, Config::default())
         .expect("Failed to initialize I2C")
-        .with_sda(peripherals.GPIO41)
-        .with_scl(peripherals.GPIO42)
+        .with_sda(gpio41)
+        .with_scl(gpio42)
         .into_async();
     
     // 0.96寸 OLED 使用 GPIO47(SDA) 和 GPIO21(SCL)
@@ -441,7 +357,7 @@ async fn main(spawner: Spawner) -> ! {
     spawner.spawn(run()).unwrap();
 
     // rgb
-    let rmt = Rmt::new(peripherals.RMT,  Rate::from_mhz(80)).unwrap();
+    let rmt = Rmt::new(rmt_peripheral,  Rate::from_mhz(80)).unwrap();
     // SmartLeds (RGB) 的安全性
     // 你使用了 unsafe 块和 addr_of_mut! 来获取静态 Buffer。在 Embassy 中，这是一个标准操作，但要注意 BUFFER 的大小。25 个 PulseCode 只能驱动 一个 RGB LED（WS2812 的一个位就需要多个 Pulse）。
     // 如果你是驱动一串 LED，Buffer 大小应该是 LED数量 * 24 + 1。
@@ -449,7 +365,7 @@ async fn main(spawner: Spawner) -> ! {
     static mut BUFFER: [esp_hal::rmt::PulseCode; 25] = [esp_hal::rmt::PulseCode(0); 25];
     let led = unsafe { 
         let buffer_ref = &mut *core::ptr::addr_of_mut!(BUFFER);
-        SmartLedsAdapter::new(rmt.channel0, peripherals.GPIO48, buffer_ref)
+        SmartLedsAdapter::new(rmt.channel0, gpio48, buffer_ref)
     };
 
     spawner.spawn(rgb_led(led)).unwrap();
@@ -460,25 +376,4 @@ async fn main(spawner: Spawner) -> ! {
     }
 
     // for inspiration have a look at the examples at https://github.com/esp-rs/esp-hal/tree/esp-hal-v~1.0/examples
-}
-
-// some smoltcp boilerplate
-fn timestamp() -> smoltcp::time::Instant {
-    smoltcp::time::Instant::from_micros(
-        esp_hal::time::Instant::now()
-            .duration_since_epoch()
-            .as_micros() as i64,
-    )
-}
-
-pub fn create_interface(device: &mut esp_radio::wifi::WifiDevice) -> smoltcp::iface::Interface {
-    // users could create multiple instances but since they only have one WifiDevice
-    // they probably can't do anything bad with that
-    smoltcp::iface::Interface::new(
-        smoltcp::iface::Config::new(smoltcp::wire::HardwareAddress::Ethernet(
-            smoltcp::wire::EthernetAddress::from_bytes(&device.mac_address()),
-        )),
-        device,
-        timestamp(),
-    )
 }

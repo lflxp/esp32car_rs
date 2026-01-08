@@ -1,3 +1,4 @@
 #![no_std]
 
 pub mod display_manager;
+pub mod wifi;
