@@ -226,3 +226,5 @@ https://www.youtube.com/watch?v=tx_ynPOQF4w&list=PL0U7YUX2VnBFbwTi96wUB1nZzPVN3H
 https://docs.espressif.com/projects/rust/no_std-training/03_6_http_client.html
 
 https://github.com/esp-rs/no_std-training/blob/main/intro/http-client/examples/http-client.rs
+
+https://chatgpt.com/?utm_source=microsoft&utm_medium=paid_search&utm_campaign=MSFT_C_SEM_BBR_Core_CHT_BAU_ACQ_PER_MIX_ALL_APAC_JP_JA_110625&c_id=570612908&c_agid=1186375036367645&c_crid=&c_kwid={keywordid}&c_ims=&c_pms=140031&c_nw=o&c_dvc=c&msclkid=8c93e6110034161818f48f4cea39a1ff
