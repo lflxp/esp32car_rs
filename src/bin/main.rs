@@ -14,6 +14,7 @@ use esp_hal::clock::CpuClock;
 use esp_hal::timer::timg::TimerGroup;
 use esp_hal::gpio::{Level, Output, OutputConfig};
 use esp_hal::ledc::Ledc;
+use esp_hal::i2c::master::{Config, I2c};
 
 use esp_println::{println};
 // use blocking_network_stack::Stack;
@@ -88,15 +89,26 @@ async fn main(spawner: Spawner) -> ! {
     let servo_gpio = Output::new(gpio17, Level::Low, OutputConfig::default());
     spawner.spawn(haldemo::led_breath_task(ledc, breath_led, servo_gpio)).unwrap();
     
-    // 初始化 OLED 显示屏任务
+    // 0.96寸 OLED 使用 GPIO41(SDA) 和 GPIO42(SCL)
+    // 128x32 分辨率 SSD1306 OLED 显示屏
+    // 你把 GPIO 先封装成 Output 再传给 display_task（见 main.rs），但 I2C 通常需要直接使用外设的 pin（如 peripherals.GPIO41/42）由 I2C 驱动器复用，使用 Output 可能没有把引脚切到 I2C 模式，导致没有 I2C 总线活动。
+    // 另一个更稳妥的做法是把 I2C 初始化放到 main，用正确的 pin（peripherals.GPIO41/GPIO42）创建 I2c，然后把 I2c 对象传给显示任务，这样更清晰也更可靠。
+    let i2c: I2c<'_, esp_hal::Async> = I2c::new(i2c0, Config::default())
+        .expect("Failed to initialize I2C")
+        .with_sda(gpio41)
+        .with_scl(gpio42)
+        .into_async();
+    
+    // 0.96寸 OLED 使用 GPIO47(SDA) 和 GPIO21(SCL)
+    // 128x64 分辨率 SSD1306 OLED 显示屏
+    // let i2c = I2c::new(peripherals.I2C0, Config::default())
+    //     .expect("Failed to initialize I2C")
+    //     .with_sda(peripherals.GPIO47)
+    //     .with_scl(peripherals.GPIO21);
+    println!("I2C initialized successfully on GPIO41(SDA) and GPIO42(SCL)");
+    
     // 启动显示任务
-    // 目前gpio41和gpio42用于I2C0的SDA和SCL
-    // 不能动态传递GPIO，需要在haldemo.rs中直接使用peripherals::GPIO41等
-    let sda = Output::new(gpio41, Level::Low, OutputConfig::default());
-    let scl = Output::new(gpio42, Level::Low, OutputConfig::default());
-    // let sda = Output::new(gpio47, Level::Low, OutputConfig::default());
-    // let scl = Output::new(gpio21, Level::Low, OutputConfig::default());
-    spawner.spawn(haldemo::display_task(i2c0, sda, scl)).unwrap();
+    spawner.spawn(haldemo::display_task(i2c)).unwrap();
     spawner.spawn(haldemo::run()).unwrap();
 
     // 初始化 RGB LED (GPIO 48)

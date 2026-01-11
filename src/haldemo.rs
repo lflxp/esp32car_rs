@@ -10,7 +10,6 @@ use esp_println::{println};
 // use blocking_network_stack::Stack;
 use esp_hal::rmt::Rmt;
 use esp_hal::time::Rate;
-use esp_hal::i2c::master::{Config, I2c};
 
 // use esp_radio::ble::controller::BleConnector;
 use {esp_backtrace as _, esp_println as _};
@@ -185,23 +184,7 @@ pub async fn led_breath_task(
 }
 
 #[embassy_executor::task]
-pub async fn display_task(i2c0: esp_hal::peripherals::I2C0<'static>, sda: Output<'static>, scl: Output<'static>) {
-    // 0.96寸 OLED 使用 GPIO41(SDA) 和 GPIO42(SCL)
-    // 128x32 分辨率 SSD1306 OLED 显示屏
-    let i2c: I2c<'_, esp_hal::Async> = I2c::new(i2c0, Config::default())
-        .expect("Failed to initialize I2C")
-        .with_sda(sda)
-        .with_scl(scl)
-        .into_async();
-    
-    // 0.96寸 OLED 使用 GPIO47(SDA) 和 GPIO21(SCL)
-    // 128x64 分辨率 SSD1306 OLED 显示屏
-    // let i2c = I2c::new(peripherals.I2C0, Config::default())
-    //     .expect("Failed to initialize I2C")
-    //     .with_sda(peripherals.GPIO47)
-    //     .with_scl(peripherals.GPIO21);
-    println!("I2C initialized successfully on GPIO41(SDA) and GPIO42(SCL)");
-
+pub async fn display_task(i2c: esp_hal::i2c::master::I2c<'static, esp_hal::Async>) {
     use ssd1306::{prelude::*, I2CDisplayInterface, Ssd1306};
     use embedded_graphics::{mono_font::ascii::FONT_5X8, pixelcolor::BinaryColor, prelude::*, text::Text, mono_font::MonoTextStyle};
 
