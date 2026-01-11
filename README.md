@@ -231,3 +231,5 @@ https://chatgpt.com/?utm_source=microsoft&utm_medium=paid_search&utm_campaign=MS
 https://github.com/esp-rs/esp-idf-svc/blob/master/examples/wifi.rs
 
 https://github.com/flyaruu/rust-on-esp32
+
+https://github.com/esp-rs/esp-idf-template?tab=readme-ov-file
