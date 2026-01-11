@@ -40,6 +40,7 @@ esp_bootloader_esp_idf::esp_app_desc!();
     clippy::large_stack_frames,
     reason = "it's not unusual to allocate larger buffers etc. in main"
 )]
+// #[embassy_executor::main]
 #[esp_rtos::main]
 async fn main(spawner: Spawner) -> ! {
     // generator version: 1.1.0
@@ -91,7 +92,7 @@ async fn main(spawner: Spawner) -> ! {
     
     // 启动显示任务
     spawner.spawn(haldemo::display_task(i2c)).unwrap();
-    
+
     // WIFI配置
     display_manager::update_display_content("Connecting to WiFi...", 0, 0);
     display_manager::update_display_content(&format!("SSID: {}", SSID), 1, 0);

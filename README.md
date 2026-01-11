@@ -229,3 +229,5 @@ https://github.com/esp-rs/no_std-training/blob/main/intro/http-client/examples/h
 
 https://chatgpt.com/?utm_source=microsoft&utm_medium=paid_search&utm_campaign=MSFT_C_SEM_BBR_Core_CHT_BAU_ACQ_PER_MIX_ALL_APAC_JP_JA_110625&c_id=570612908&c_agid=1186375036367645&c_crid=&c_kwid={keywordid}&c_ims=&c_pms=140031&c_nw=o&c_dvc=c&msclkid=8c93e6110034161818f48f4cea39a1ff
 https://github.com/esp-rs/esp-idf-svc/blob/master/examples/wifi.rs
+
+https://github.com/flyaruu/rust-on-esp32
