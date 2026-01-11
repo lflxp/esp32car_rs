@@ -7,17 +7,13 @@
 )]
 #![deny(clippy::large_stack_frames)]
 
-use esp_hal_smartled::SmartLedsAdapter;
 use rustdemo1::{display_manager, wifi, haldemo};
-use esp_hal::i2c::master::{Config, I2c};
 use embassy_executor::Spawner;
 use embassy_time::{Duration, Timer};
 use esp_hal::clock::CpuClock;
 use esp_hal::timer::timg::TimerGroup;
 use esp_hal::gpio::{Level, Output, OutputConfig};
 use esp_hal::ledc::Ledc;
-use esp_hal::rmt::Rmt;
-use esp_hal::time::Rate;
 
 use esp_println::{println};
 // use blocking_network_stack::Stack;
@@ -28,11 +24,11 @@ extern crate alloc;
 use alloc::format;
 
 
-// const SSID: &str = "HUAWEI-1BN78K";
-// const PASSWORD: &str = "lxp15998960996";
+const SSID: &str = "HUAWEI-1BN78K";
+const PASSWORD: &str = "lxp15998960996";
 
-const SSID: &str = "newifi_7584";
-const PASSWORD: &str = "17338385658";
+// const SSID: &str = "newifi_7584";
+// const PASSWORD: &str = "17338385658";
 
 // This creates a default app-descriptor required by the esp-idf bootloader.
 // For more information see: <https://docs.espressif.com/projects/esp-idf/en/stable/esp32/api-reference/system/app_image_format.html#application-description>
@@ -62,6 +58,8 @@ async fn main(spawner: Spawner) -> ! {
     let gpio17 = peripherals.GPIO17;
     let gpio41 = peripherals.GPIO41;
     let gpio42 = peripherals.GPIO42;
+    // let gpio47 = peripherals.GPIO47;
+    // let gpio21 = peripherals.GPIO21;
     let gpio48 = peripherals.GPIO48;
     let i2c0 = peripherals.I2C0;
     let ledc_peripheral = peripherals.LEDC;
@@ -89,40 +87,21 @@ async fn main(spawner: Spawner) -> ! {
     let breath_led = Output::new(gpio9, Level::Low, OutputConfig::default());
     let servo_gpio = Output::new(gpio17, Level::Low, OutputConfig::default());
     spawner.spawn(haldemo::led_breath_task(ledc, breath_led, servo_gpio)).unwrap();
-
-    // 0.96寸 OLED 使用 GPIO41(SDA) 和 GPIO42(SCL)
-    // 128x32 分辨率 SSD1306 OLED 显示屏
-    let i2c: I2c<'_, esp_hal::Async> = I2c::new(i2c0, Config::default())
-        .expect("Failed to initialize I2C")
-        .with_sda(gpio41)
-        .with_scl(gpio42)
-        .into_async();
     
-    // 0.96寸 OLED 使用 GPIO47(SDA) 和 GPIO21(SCL)
-    // 128x64 分辨率 SSD1306 OLED 显示屏
-    // let i2c = I2c::new(peripherals.I2C0, Config::default())
-    //     .expect("Failed to initialize I2C")
-    //     .with_sda(peripherals.GPIO47)
-    //     .with_scl(peripherals.GPIO21);
-    println!("I2C initialized successfully on GPIO41(SDA) and GPIO42(SCL)");
-    
+    // 初始化 OLED 显示屏任务
     // 启动显示任务
-    spawner.spawn(haldemo::display_task(i2c)).unwrap();
+    // 目前gpio41和gpio42用于I2C0的SDA和SCL
+    // 不能动态传递GPIO，需要在haldemo.rs中直接使用peripherals::GPIO41等
+    let sda = Output::new(gpio41, Level::Low, OutputConfig::default());
+    let scl = Output::new(gpio42, Level::Low, OutputConfig::default());
+    // let sda = Output::new(gpio47, Level::Low, OutputConfig::default());
+    // let scl = Output::new(gpio21, Level::Low, OutputConfig::default());
+    spawner.spawn(haldemo::display_task(i2c0, sda, scl)).unwrap();
     spawner.spawn(haldemo::run()).unwrap();
 
-    // rgb
-    let rmt = Rmt::new(rmt_peripheral,  Rate::from_mhz(80)).unwrap();
-    // SmartLeds (RGB) 的安全性
-    // 你使用了 unsafe 块和 addr_of_mut! 来获取静态 Buffer。在 Embassy 中，这是一个标准操作，但要注意 BUFFER 的大小。25 个 PulseCode 只能驱动 一个 RGB LED（WS2812 的一个位就需要多个 Pulse）。
-    // 如果你是驱动一串 LED，Buffer 大小应该是 LED数量 * 24 + 1。
-    // 如果你只驱动板载的一个 LED，25 是够的。
-    static mut BUFFER: [esp_hal::rmt::PulseCode; 25] = [esp_hal::rmt::PulseCode(0); 25];
-    let led = unsafe { 
-        let buffer_ref = &mut *core::ptr::addr_of_mut!(BUFFER);
-        SmartLedsAdapter::new(rmt.channel0, gpio48, buffer_ref)
-    };
-
-    spawner.spawn(haldemo::rgb_led(led)).unwrap();
+    // 初始化 RGB LED (GPIO 48)
+    let rgb_led_pin = Output::new(gpio48, Level::Low, OutputConfig::default());
+    spawner.spawn(haldemo::rgb_led(rmt_peripheral, rgb_led_pin)).unwrap();
     
     loop {
         println!("Hello world!");

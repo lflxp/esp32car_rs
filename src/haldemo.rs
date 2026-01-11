@@ -1,6 +1,6 @@
 use esp_hal_smartled::SmartLedsAdapter;
 use embassy_time::{Duration, Timer};
-use esp_hal::gpio::{Output};
+use esp_hal::gpio::Output;
 use esp_hal::ledc::{channel, timer, Ledc, LowSpeed, LSGlobalClkSource};
 use esp_hal::ledc::channel::ChannelIFace;
 use esp_hal::ledc::timer::TimerIFace;
@@ -8,6 +8,9 @@ use esp_hal::gpio::DriveMode;
 
 use esp_println::{println};
 // use blocking_network_stack::Stack;
+use esp_hal::rmt::Rmt;
+use esp_hal::time::Rate;
+use esp_hal::i2c::master::{Config, I2c};
 
 // use esp_radio::ble::controller::BleConnector;
 use {esp_backtrace as _, esp_println as _};
@@ -57,7 +60,20 @@ pub async fn control_led16(mut led: Output<'static>) {
 }
 
 #[embassy_executor::task]
-pub async fn rgb_led(mut led: SmartLedsAdapter<'static, 25>) {
+pub async fn rgb_led(rmt: esp_hal::peripherals::RMT<'static>, pin: esp_hal::gpio::Output<'static>) {
+    // Initialize the SmartLedsAdapter with the RMT peripheral
+    // rgb
+    let rmt = Rmt::new(rmt,  Rate::from_mhz(80)).unwrap();
+    // SmartLeds (RGB) 的安全性
+    // 你使用了 unsafe 块和 addr_of_mut! 来获取静态 Buffer。在 Embassy 中，这是一个标准操作，但要注意 BUFFER 的大小。25 个 PulseCode 只能驱动 一个 RGB LED（WS2812 的一个位就需要多个 Pulse）。
+    // 如果你是驱动一串 LED，Buffer 大小应该是 LED数量 * 24 + 1。
+    // 如果你只驱动板载的一个 LED，25 是够的。
+    static mut BUFFER: [esp_hal::rmt::PulseCode; 25] = [esp_hal::rmt::PulseCode(0); 25];
+    let mut led = unsafe { 
+        let buffer_ref = &mut *core::ptr::addr_of_mut!(BUFFER);
+        SmartLedsAdapter::new(rmt.channel0, pin, buffer_ref)
+    };
+
     const LEVEL: u8 = 10;
     let mut color = RGB8::default();
     color.r = LEVEL;
@@ -169,7 +185,23 @@ pub async fn led_breath_task(
 }
 
 #[embassy_executor::task]
-pub async fn display_task(i2c: esp_hal::i2c::master::I2c<'static, esp_hal::Async>) {
+pub async fn display_task(i2c0: esp_hal::peripherals::I2C0<'static>, sda: Output<'static>, scl: Output<'static>) {
+    // 0.96寸 OLED 使用 GPIO41(SDA) 和 GPIO42(SCL)
+    // 128x32 分辨率 SSD1306 OLED 显示屏
+    let i2c: I2c<'_, esp_hal::Async> = I2c::new(i2c0, Config::default())
+        .expect("Failed to initialize I2C")
+        .with_sda(sda)
+        .with_scl(scl)
+        .into_async();
+    
+    // 0.96寸 OLED 使用 GPIO47(SDA) 和 GPIO21(SCL)
+    // 128x64 分辨率 SSD1306 OLED 显示屏
+    // let i2c = I2c::new(peripherals.I2C0, Config::default())
+    //     .expect("Failed to initialize I2C")
+    //     .with_sda(peripherals.GPIO47)
+    //     .with_scl(peripherals.GPIO21);
+    println!("I2C initialized successfully on GPIO41(SDA) and GPIO42(SCL)");
+
     use ssd1306::{prelude::*, I2CDisplayInterface, Ssd1306};
     use embedded_graphics::{mono_font::ascii::FONT_5X8, pixelcolor::BinaryColor, prelude::*, text::Text, mono_font::MonoTextStyle};
 
