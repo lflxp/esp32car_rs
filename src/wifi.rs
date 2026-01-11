@@ -1,6 +1,6 @@
 use esp_hal::{
     rng::Rng,
-    time
+    time::{self,Duration as HalDuration}
 };
 use esp_println::{println};
 // use esp_radio::ble::controller::BleConnector;
@@ -13,9 +13,11 @@ use crate::display_manager;
 use {esp_backtrace as _, esp_println as _};
 use smoltcp::{
     iface::{SocketSet, SocketStorage},
-    wire::{DhcpOption},
+    wire::{DhcpOption, IpAddress},
 };
 use blocking_network_stack::Stack;
+use core::net::Ipv4Addr;
+use embedded_io::{Write, Read};
 extern crate alloc;
 use alloc::format;
 
@@ -109,6 +111,67 @@ pub fn wifi_connect(ssid: &str, password: &str, wifi_peripheral: esp_hal::periph
             
             break;
         }
+    }
+
+    println!("Start busy loop on main");
+
+    let mut rx_buffer = [0u8; 1536];
+    let mut tx_buffer = [0u8; 1536];
+    let mut socket = stack.get_socket(&mut rx_buffer, &mut tx_buffer);
+
+    loop {
+        println!("Making HTTP request");
+        socket.work();
+
+        socket
+            .open(IpAddress::Ipv4(Ipv4Addr::new(142, 250, 185, 115)), 80)
+            .unwrap();
+
+        socket.write(b"GET / HTTP/1.0\r\nHost: www.mobile-j.de\r\n\r\n").unwrap();
+        socket.flush().unwrap();
+
+        // ANCHOR: reponse
+        let deadline = time::Instant::now() + HalDuration::from_secs(20);
+        let mut buffer = [0u8; 512];
+        while let Ok(len) = socket.read(&mut buffer) {
+            let to_print = unsafe { core::str::from_utf8_unchecked(&buffer[..len]) };
+            println!("{}", to_print);
+
+            if time::Instant::now() > deadline {
+                println!("Timeout");
+                break;
+            }
+        }
+        // match socket.read(&mut buffer) {
+        //     Err(e) => {
+        //         println!("Read error: {:?}", e);
+        //         break;
+        //     },
+        //     Ok(0) => println!("Connection closed by remote"),
+        //     Ok(n) => {
+        //         let to_print = unsafe { core::str::from_utf8_unchecked(&buffer[..n]) };
+        //         println!("{}", to_print);
+
+        //         if time::Instant::now() > deadline {
+        //             println!("Timeout");
+        //             break;
+        //         }
+        //     }
+        // }
+
+        println!();
+        // ANCHOR_END: reponse
+
+        // ANCHOR: socket_close
+        socket.disconnect();
+
+        let deadline = time::Instant::now() + HalDuration::from_secs(5);
+        while time::Instant::now() < deadline {
+            socket.work();
+        }
+        // ANCHOR_END: socket_close
+        socket.close();
+        break;
     }
     // ANCHOR_END: ip
 }

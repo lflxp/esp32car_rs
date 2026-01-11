@@ -237,39 +237,3 @@ pub async fn display_task(i2c: esp_hal::i2c::master::I2c<'static, esp_hal::Async
     }
 }
 
-// ======http client example start======
-// 将 HTTP 请求部分移出主循环，避免阻塞主任务
-// let mut rx_buffer = [0u8; 1536];
-// let mut tx_buffer = [0u8; 1536];
-// let mut socket = stack.get_socket(&mut rx_buffer, &mut tx_buffer);
-// println!("Making HTTP request");
-// socket.work();
-// socket
-//     .open(IpAddress::Ipv4(Ipv4Addr::new(142, 250, 185, 115)), 80)
-//     .unwrap();
-// socket
-//     .write(b"GET / HTTP/1.0\r\nHost: www.mobile-j.de\r\n\r\n")
-//     .unwrap();
-
-// // ANCHOR: reponse
-// let deadline = time::Instant::now() + HalDuration::from_millis(200);
-// let mut buffer = [0u8; 512];
-// while let Ok(len) = socket.read(&mut buffer) {
-//     let to_print = unsafe { core::str::from_utf8_unchecked(&buffer[..len]) };
-//     print!("{}", to_print);
-
-//     if time::Instant::now() > deadline {
-//         println!("Timeout");
-//         break;
-//     }
-// }
-// println!();
-// // ANCHOR_END: reponse
-
-// // ANCHOR: socket_close
-// socket.disconnect();
-// let deadline = time::Instant::now() + HalDuration::from_secs(5);
-// while time::Instant::now() < deadline {
-//     socket.work();
-// }
-// ======http client example end======
