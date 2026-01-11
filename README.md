@@ -233,3 +233,5 @@ https://github.com/esp-rs/esp-idf-svc/blob/master/examples/wifi.rs
 https://github.com/flyaruu/rust-on-esp32
 
 https://github.com/esp-rs/esp-idf-template?tab=readme-ov-file
+
+https://www.youtube.com/watch?v=XgLW42G2rKI&list=PL71Y0EmrppR3Mu2nL7WE_OE8m5lqGxFJx
