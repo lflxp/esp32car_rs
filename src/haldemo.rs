@@ -20,8 +20,10 @@ use crate::display_manager;
 
 #[embassy_executor::task]
 pub async fn run() {
+    let mut count = 0;
     loop {
-        println!("Hello world from embassy!");
+        count += 1;
+        println!("===== {} Hello world from embassy!",count);
         Timer::after(Duration::from_millis(1_000)).await;
     }
 }

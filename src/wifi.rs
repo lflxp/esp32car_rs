@@ -21,7 +21,8 @@ use embedded_io::{Write, Read};
 extern crate alloc;
 use alloc::format;
 
-pub fn wifi_connect(ssid: &str, password: &str, wifi_peripheral: esp_hal::peripherals::WIFI) {
+#[embassy_executor::task]
+pub async fn wifi_connect(ssid: &'static str, password: &'static str, wifi_peripheral: esp_hal::peripherals::WIFI<'static>) {
     let radio_init = esp_radio::init().expect("Failed to initialize Wi-Fi/BLE controller");
     let (mut _wifi_controller, _interfaces) =
         esp_radio::wifi::new(&radio_init, wifi_peripheral, Default::default())
@@ -133,31 +134,31 @@ pub fn wifi_connect(ssid: &str, password: &str, wifi_peripheral: esp_hal::periph
         // ANCHOR: reponse
         let deadline = time::Instant::now() + HalDuration::from_secs(20);
         let mut buffer = [0u8; 512];
-        while let Ok(len) = socket.read(&mut buffer) {
-            let to_print = unsafe { core::str::from_utf8_unchecked(&buffer[..len]) };
-            println!("{}", to_print);
+        // while let Ok(len) = socket.read(&mut buffer) {
+        //     let to_print = unsafe { core::str::from_utf8_unchecked(&buffer[..len]) };
+        //     println!("{}", to_print);
 
-            if time::Instant::now() > deadline {
-                println!("Timeout");
-                break;
-            }
-        }
-        // match socket.read(&mut buffer) {
-        //     Err(e) => {
-        //         println!("Read error: {:?}", e);
+        //     if time::Instant::now() > deadline {
+        //         println!("Timeout");
         //         break;
-        //     },
-        //     Ok(0) => println!("Connection closed by remote"),
-        //     Ok(n) => {
-        //         let to_print = unsafe { core::str::from_utf8_unchecked(&buffer[..n]) };
-        //         println!("{}", to_print);
-
-        //         if time::Instant::now() > deadline {
-        //             println!("Timeout");
-        //             break;
-        //         }
         //     }
         // }
+        match socket.read(&mut buffer) {
+            Err(e) => {
+                println!("Read error: {:?}", e);
+                break;
+            },
+            Ok(0) => println!("Connection closed by remote"),
+            Ok(n) => {
+                let to_print = unsafe { core::str::from_utf8_unchecked(&buffer[..n]) };
+                println!("{}", to_print);
+
+                if time::Instant::now() > deadline {
+                    println!("Timeout");
+                    break;
+                }
+            }
+        }
 
         println!();
         // ANCHOR_END: reponse

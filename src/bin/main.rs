@@ -71,24 +71,6 @@ async fn main(spawner: Spawner) -> ! {
 
     println!("Embassy initialized!");
 
-    // WIFI配置
-    display_manager::update_display_content("Connecting to WiFi...", 0, 0);
-    display_manager::update_display_content(&format!("SSID: {}", SSID), 1, 0);
-    display_manager::update_display_content(&format!("Password: {}", PASSWORD), 2, 0);
-    wifi::wifi_connect(SSID, PASSWORD, wifi_peripheral);
-
-    println!("Start busy loop on main");
-
-    // 初始化普通 LED (GPIO 17)
-    let led = Output::new(gpio4, Level::Low, OutputConfig::default());
-    spawner.spawn(haldemo::control_led(led)).unwrap();
-    
-    // 初始化硬件 LEDC 用于呼吸灯效果 (GPIO 18) 和舵机控制 (GPIO 16)
-    let ledc = Ledc::new(ledc_peripheral);
-    let breath_led = Output::new(gpio9, Level::Low, OutputConfig::default());
-    let servo_gpio = Output::new(gpio17, Level::Low, OutputConfig::default());
-    spawner.spawn(haldemo::led_breath_task(ledc, breath_led, servo_gpio)).unwrap();
-    
     // 0.96寸 OLED 使用 GPIO41(SDA) 和 GPIO42(SCL)
     // 128x32 分辨率 SSD1306 OLED 显示屏
     // 你把 GPIO 先封装成 Output 再传给 display_task（见 main.rs），但 I2C 通常需要直接使用外设的 pin（如 peripherals.GPIO41/42）由 I2C 驱动器复用，使用 Output 可能没有把引脚切到 I2C 模式，导致没有 I2C 总线活动。
@@ -109,6 +91,25 @@ async fn main(spawner: Spawner) -> ! {
     
     // 启动显示任务
     spawner.spawn(haldemo::display_task(i2c)).unwrap();
+    
+    // WIFI配置
+    display_manager::update_display_content("Connecting to WiFi...", 0, 0);
+    display_manager::update_display_content(&format!("SSID: {}", SSID), 1, 0);
+    display_manager::update_display_content(&format!("Password: {}", PASSWORD), 2, 0);
+    spawner.spawn(wifi::wifi_connect(SSID, PASSWORD, wifi_peripheral)).unwrap(); 
+
+    println!("Start busy loop on main");
+
+    // 初始化普通 LED (GPIO 17)
+    let led = Output::new(gpio4, Level::Low, OutputConfig::default());
+    spawner.spawn(haldemo::control_led(led)).unwrap();
+    
+    // 初始化硬件 LEDC 用于呼吸灯效果 (GPIO 18) 和舵机控制 (GPIO 16)
+    let ledc = Ledc::new(ledc_peripheral);
+    let breath_led = Output::new(gpio9, Level::Low, OutputConfig::default());
+    let servo_gpio = Output::new(gpio17, Level::Low, OutputConfig::default());
+    spawner.spawn(haldemo::led_breath_task(ledc, breath_led, servo_gpio)).unwrap();
+    
     spawner.spawn(haldemo::run()).unwrap();
 
     // 初始化 RGB LED (GPIO 48)
