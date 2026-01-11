@@ -28,11 +28,11 @@ extern crate alloc;
 use alloc::format;
 
 
-// const SSID: &str = "HUAWEI-1BN78K";
-// const PASSWORD: &str = "lxp15998960996";
+const SSID: &str = "HUAWEI-1BN78K";
+const PASSWORD: &str = "lxp15998960996";
 
-const SSID: &str = "newifi_7584";
-const PASSWORD: &str = "17338385658";
+// const SSID: &str = "newifi_7584";
+// const PASSWORD: &str = "17338385658";
 
 // This creates a default app-descriptor required by the esp-idf bootloader.
 // For more information see: <https://docs.espressif.com/projects/esp-idf/en/stable/esp32/api-reference/system/app_image_format.html#application-description>
