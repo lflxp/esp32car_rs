@@ -235,5 +235,6 @@ https://github.com/flyaruu/rust-on-esp32
 https://github.com/esp-rs/esp-idf-template?tab=readme-ov-file
 
 https://www.youtube.com/watch?v=XgLW42G2rKI&list=PL71Y0EmrppR3Mu2nL7WE_OE8m5lqGxFJx
+https://www.youtube.com/watch?v=L1ScupSwqts&t=556s
 
 https://github.com/esp-rs/esp-hal/blob/main/examples/ble/bas_peripheral/src/main.rs
