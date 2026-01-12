@@ -7,7 +7,7 @@
 )]
 #![deny(clippy::large_stack_frames)]
 
-use rustdemo1::{display_manager, wifi, haldemo};
+use rustdemo1::{display_manager, wifi, haldemo, ble};
 use embassy_executor::Spawner;
 use embassy_time::{Duration, Timer};
 use esp_hal::clock::CpuClock;
@@ -21,6 +21,8 @@ use esp_println::{println};
 
 // use esp_radio::ble::controller::BleConnector;
 use {esp_backtrace as _, esp_println as _};
+use esp_radio::ble::controller::BleConnector;
+use trouble_host::prelude::*;
 extern crate alloc;
 use alloc::format;
 
@@ -116,6 +118,14 @@ async fn main(spawner: Spawner) -> ! {
     // 初始化 RGB LED (GPIO 48)
     let rgb_led_pin = Output::new(gpio48, Level::Low, OutputConfig::default());
     spawner.spawn(haldemo::rgb_led(rmt_peripheral, rgb_led_pin)).unwrap();
+
+    // 蓝牙
+    let bluetooth = peripherals.BT;
+    let radio_config = esp_radio::ble::Config::default();
+    let connector = BleConnector::new(bluetooth, Default::default()).unwrap();
+    let controller: ExternalController<_, 1> = ExternalController::new(connector);
+
+    ble::ble_bas_peripheral_run(controller).await;
     
     loop {
         println!("Hello world!");
