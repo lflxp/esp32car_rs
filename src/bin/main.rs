@@ -121,8 +121,8 @@ async fn main(spawner: Spawner) -> ! {
 
     // 蓝牙
     let bluetooth = peripherals.BT;
-    let radio_config = esp_radio::ble::Config::default();
-    let connector = BleConnector::new(bluetooth, Default::default()).unwrap();
+    let radio_init = esp_radio::init().expect("Failed to initialize Wi-Fi/BLE controller");
+    let connector = BleConnector::new(&radio_init, bluetooth, Default::default()).unwrap();
     let controller: ExternalController<_, 1> = ExternalController::new(connector);
 
     ble::ble_bas_peripheral_run(controller).await;
