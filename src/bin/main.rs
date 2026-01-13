@@ -7,7 +7,7 @@
 )]
 #![deny(clippy::large_stack_frames)]
 
-use rustdemo1::{display_manager, wifi, haldemo, ble};
+use rustdemo1::{display_manager, wifi, haldemo};
 use embassy_executor::Spawner;
 use embassy_time::{Duration, Timer};
 use esp_hal::clock::CpuClock;
@@ -21,17 +21,15 @@ use esp_println::{println};
 
 // use esp_radio::ble::controller::BleConnector;
 use {esp_backtrace as _, esp_println as _};
-use esp_radio::ble::controller::BleConnector;
-use trouble_host::prelude::*;
 extern crate alloc;
 use alloc::format;
 
 
-const SSID: &str = "HUAWEI-1BN78K";
-const PASSWORD: &str = "lxp15998960996";
+// const SSID: &str = "HUAWEI-1BN78K";
+// const PASSWORD: &str = "lxp15998960996";
 
-// const SSID: &str = "newifi_7584";
-// const PASSWORD: &str = "17338385658";
+const SSID: &str = "newifi_7584";
+const PASSWORD: &str = "17338385658";
 
 // This creates a default app-descriptor required by the esp-idf bootloader.
 // For more information see: <https://docs.espressif.com/projects/esp-idf/en/stable/esp32/api-reference/system/app_image_format.html#application-description>

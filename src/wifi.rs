@@ -9,7 +9,7 @@ use esp_radio::wifi::{ClientConfig, ModeConfig, ScanConfig};
 
 use crate::display_manager;
 
-// use esp_radio::ble::controller::BleConnector;
+use esp_radio::ble::controller::BleConnector;
 use {esp_backtrace as _, esp_println as _};
 use smoltcp::{
     iface::{SocketSet, SocketStorage},
@@ -18,6 +18,7 @@ use smoltcp::{
 use blocking_network_stack::Stack;
 use core::net::Ipv4Addr;
 use embedded_io::{Write, Read};
+use trouble_host::prelude::*;
 extern crate alloc;
 use alloc::format;
 use crate::ble::ble_bas_peripheral_run;
@@ -31,11 +32,17 @@ pub async fn wifi_and_ble_connect(ssid: &'static str, password: &'static str, wi
     let mut device = _interfaces.sta;
     let iface = create_interface(&mut device);
     // 蓝牙连接
-    let _connector = BleConnector::new(&radio_init, peripherals.BT, Default::default());
-    let controller: ExternalController = ExternalController::new(controller);
+    let _connector = match BleConnector::new(&radio_init, bt_peripheral, Default::default()) {
+        Ok(connector) => connector,
+        Err(e) => {
+            println!("Failed to initialize BLE connector: {:?}", e);
+            return;
+        }
+    };
+    let controller: ExternalController<_, 1> = ExternalController::new(_connector);
 
-    ble_bas_peripheral_run(controller).wait;
-
+    
+    println!("Starting Wi-Fi");
     // ANCHOR_END: wifi_config
     let mut socket_set_entries: [SocketStorage; 3] = Default::default();
     let mut socket_set = SocketSet::new(&mut socket_set_entries[..]);
@@ -180,6 +187,12 @@ pub async fn wifi_and_ble_connect(ssid: &'static str, password: &'static str, wi
         break;
     }
     // ANCHOR_END: ip
+    println!("Starting BLE");
+    // 由于 ble_bas_peripheral_run 是异步函数，需要等待其完成
+    match ble_bas_peripheral_run(controller).await {
+        // 由于函数返回 ()，这里只会执行默认分支
+        _ => println!("BLE connected"),
+    }
 }
 
 
