@@ -20,16 +20,21 @@ use core::net::Ipv4Addr;
 use embedded_io::{Write, Read};
 extern crate alloc;
 use alloc::format;
+use crate::ble::ble_bas_peripheral_run;
 
 #[embassy_executor::task]
-pub async fn wifi_connect(ssid: &'static str, password: &'static str, wifi_peripheral: esp_hal::peripherals::WIFI<'static>) {
+pub async fn wifi_and_ble_connect(ssid: &'static str, password: &'static str, wifi_peripheral: esp_hal::peripherals::WIFI<'static>, bt_peripheral: esp_hal::peripherals::BT<'static>) {
     let radio_init = esp_radio::init().expect("Failed to initialize Wi-Fi/BLE controller");
     let (mut _wifi_controller, _interfaces) =
         esp_radio::wifi::new(&radio_init, wifi_peripheral, Default::default())
             .expect("Failed to initialize Wi-Fi controller");
     let mut device = _interfaces.sta;
     let iface = create_interface(&mut device);
-    // let _connector = BleConnector::new(&radio_init, peripherals.BT, Default::default());
+    // 蓝牙连接
+    let _connector = BleConnector::new(&radio_init, peripherals.BT, Default::default());
+    let controller: ExternalController = ExternalController::new(controller);
+
+    ble_bas_peripheral_run(controller).wait;
 
     // ANCHOR_END: wifi_config
     let mut socket_set_entries: [SocketStorage; 3] = Default::default();

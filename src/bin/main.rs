@@ -68,6 +68,7 @@ async fn main(spawner: Spawner) -> ! {
     let i2c0 = peripherals.I2C0;
     let ledc_peripheral = peripherals.LEDC;
     let rmt_peripheral = peripherals.RMT;
+    let bt_peripheral = peripherals.BT;
 
     let timg0 = TimerGroup::new(timg0_peripheral);
     esp_rtos::start(timg0.timer0);
@@ -99,7 +100,7 @@ async fn main(spawner: Spawner) -> ! {
     display_manager::update_display_content("Connecting to WiFi...", 0, 0);
     display_manager::update_display_content(&format!("SSID: {}", SSID), 1, 0);
     display_manager::update_display_content(&format!("Password: {}", PASSWORD), 2, 0);
-    spawner.spawn(wifi::wifi_connect(SSID, PASSWORD, wifi_peripheral)).unwrap(); 
+    spawner.spawn(wifi::wifi_and_ble_connect(SSID, PASSWORD, wifi_peripheral, bt_peripheral)).unwrap(); 
 
     println!("Start busy loop on main");
 
@@ -119,14 +120,6 @@ async fn main(spawner: Spawner) -> ! {
     let rgb_led_pin = Output::new(gpio48, Level::Low, OutputConfig::default());
     spawner.spawn(haldemo::rgb_led(rmt_peripheral, rgb_led_pin)).unwrap();
 
-    // 蓝牙
-    let bluetooth = peripherals.BT;
-    let radio_init = esp_radio::init().expect("Failed to initialize Wi-Fi/BLE controller");
-    let connector = BleConnector::new(&radio_init, bluetooth, Default::default()).unwrap();
-    let controller: ExternalController<_, 1> = ExternalController::new(connector);
-
-    ble::ble_bas_peripheral_run(controller).await;
-    
     loop {
         println!("Hello world!");
         Timer::after(Duration::from_millis(1_000)).await;
