@@ -54,7 +54,9 @@ pub async fn control_led(
 pub async fn control_btn(
     up_btn: Input<'static>,
     zero_btn: Input<'static>,
-    down_btn: Input<'static>
+    down_btn: Input<'static>,
+    rmt: esp_hal::peripherals::RMT<'static>, 
+    pin: esp_hal::gpio::Output<'static>
 ) {
     // 初始化计数器
     let mut counter: u32 = 0;
@@ -71,27 +73,55 @@ pub async fn control_btn(
     // // 调用时传入状态引用
     // update_led(&mut led, option, &mut led_current_state);
 
+    // 初始化RMT
+    let rmt = Rmt::new(rmt,  Rate::from_mhz(80)).unwrap();
+    // SmartLeds (RGB) 的安全性
+    // 你使用了 unsafe 块和 addr_of_mut! 来获取静态 Buffer。在 Embassy 中，这是一个标准操作，但要注意 BUFFER 的大小。25 个 PulseCode 只能驱动 一个 RGB LED（WS2812 的一个位就需要多个 Pulse）。
+    // 如果你是驱动一串 LED，Buffer 大小应该是 LED数量 * 24 + 1。
+    // 如果你只驱动板载的一个 LED，25 是够的。
+    static mut BUFFER: [esp_hal::rmt::PulseCode; 25] = [esp_hal::rmt::PulseCode(0); 25];
+    let mut led = unsafe { 
+        let buffer_ref = &mut *core::ptr::addr_of_mut!(BUFFER);
+        SmartLedsAdapter::new(rmt.channel0, pin, buffer_ref)
+    };
+
+    const LEVEL: u8 = 10;
+    let mut color = RGB8::default();
+    color.r = LEVEL;
     loop {
         let current_up_state = up_btn.is_high();
         let current_zero_state = zero_btn.is_high();
         let current_down_state = down_btn.is_high();
+        let tmp = color.r;
         
         // 检测下降沿（按钮被按下）
         if last_up_state && !current_up_state {
             counter += 1; // 计数器递增
             println!("按钮被按下！当前计数值：{}", counter);
-            
+
+            led.write([color].into_iter()).unwrap();
+
+            color.r = color.b;
+            color.b = color.g;
+            color.g = tmp; 
             // 更新显示屏上的计数值
             display_manager::update_display_content(&format!("Count Up: {}", counter), 0, 0);
+            display_manager::update_display_content(&format!("RGB COLOR: {:?}", color), 3, 0);
         } else if last_zero_state && !current_zero_state {
-            counter = 0; // 计数器重置为0
+            counter -= 1; // 计数器重置为0
             println!("按钮被按下！当前计数值：{}", counter);
             
+            led.write([color].into_iter()).unwrap();
+
+            color.r = color.b;
+            color.b = color.g;
+            color.g = tmp;
             // 刷新显示屏上的计数值
-            display_manager::update_display_content(&format!("Count Zero: {}", counter), 0, 0);
+            display_manager::update_display_content(&format!("Count Down: {}", counter), 0, 0);
+            display_manager::update_display_content(&format!("RGB COLOR: {:?}", color), 3, 0);
         } else if last_down_state && !current_down_state {
             counter -= 1; // 计数器递减
-            display_manager::update_display_content(&format!("Count Down: {}", counter), 0, 0);
+            display_manager::update_display_content(&format!("Count DownX: {}", counter), 0, 0);
         }
         
         // 更新上一次按钮状态
@@ -105,32 +135,32 @@ pub async fn control_btn(
 }
 
 /// 根据当前选项更新LED状态（示例：不同选项对应不同LED状态）
-fn update_led(led: &mut Output<'_>, option: u8, led_state: &mut bool) {
-    match option {
-        0 => {
-            led.set_level(Level::Low);
-            *led_state = false;    // 选项0：LED灭
-        },
-        1 => {
-            led.set_level(Level::High);
-            *led_state = true;     // 选项1：LED亮
-        },
-        2 => {
-            // 根据当前状态翻转LED
-            if *led_state {
-                led.set_level(Level::Low);
-                *led_state = false;
-            } else {
-                led.set_level(Level::High);
-                *led_state = true;
-            }
-        },
-        _ => {
-            led.set_level(Level::Low);
-            *led_state = false;
-        },
-    }
-}
+// fn update_led(led: &mut Output<'_>, option: u8, led_state: &mut bool) {
+//     match option {
+//         0 => {
+//             led.set_level(Level::Low);
+//             *led_state = false;    // 选项0：LED灭
+//         },
+//         1 => {
+//             led.set_level(Level::High);
+//             *led_state = true;     // 选项1：LED亮
+//         },
+//         2 => {
+//             // 根据当前状态翻转LED
+//             if *led_state {
+//                 led.set_level(Level::Low);
+//                 *led_state = false;
+//             } else {
+//                 led.set_level(Level::High);
+//                 *led_state = true;
+//             }
+//         },
+//         _ => {
+//             led.set_level(Level::Low);
+//             *led_state = false;
+//         },
+//     }
+// }
 
 #[embassy_executor::task]
 pub async fn control_led16(mut led: Output<'static>) {

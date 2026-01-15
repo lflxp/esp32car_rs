@@ -25,11 +25,11 @@ extern crate alloc;
 use alloc::format;
 
 
-// const SSID: &str = "HUAWEI-1BN78K";
-// const PASSWORD: &str = "lxp15998960996";
+const SSID: &str = "HUAWEI-1BN78K";
+const PASSWORD: &str = "lxp15998960996";
 
-const SSID: &str = "newifi_7584";
-const PASSWORD: &str = "17338385658";
+// const SSID: &str = "newifi_7584";
+// const PASSWORD: &str = "17338385658";
 
 // This creates a default app-descriptor required by the esp-idf bootloader.
 // For more information see: <https://docs.espressif.com/projects/esp-idf/en/stable/esp32/api-reference/system/app_image_format.html#application-description>
@@ -101,7 +101,7 @@ async fn main(spawner: Spawner) -> ! {
     display_manager::update_display_content("Connecting to WiFi...", 0, 0);
     display_manager::update_display_content(&format!("SSID: {}", SSID), 1, 0);
     display_manager::update_display_content(&format!("Password: {}", PASSWORD), 2, 0);
-    spawner.spawn(wifi::wifi_and_ble_connect(SSID, PASSWORD, wifi_peripheral, bt_peripheral)).unwrap(); 
+    // spawner.spawn(wifi::wifi_and_ble_connect(SSID, PASSWORD, wifi_peripheral, bt_peripheral)).unwrap(); 
 
     println!("Start busy loop on main");
 
@@ -119,18 +119,18 @@ async fn main(spawner: Spawner) -> ! {
 
     // 初始化 RGB LED (GPIO 48)
     let rgb_led_pin = Output::new(gpio48, Level::Low, OutputConfig::default());
-    spawner.spawn(haldemo::rgb_led(rmt_peripheral, rgb_led_pin)).unwrap();
+    // spawner.spawn(haldemo::rgb_led(rmt_peripheral, rgb_led_pin)).unwrap();
 
     // 初始化按键（GPIO40，上拉输入模式）
     let up = Input::new(gpio40, InputConfig::default().with_pull(Pull::Up));
     let zero = Input::new(gpio0, InputConfig::default().with_pull(Pull::Up));
     let down = Input::new(gpio39, InputConfig::default().with_pull(Pull::Up));
-    spawner.spawn(haldemo::control_btn(up, zero, down)).unwrap();
+    spawner.spawn(haldemo::control_btn(up, zero, down,rmt_peripheral, rgb_led_pin)).unwrap();
 
     loop {
         println!("Hello World!");
         // 延迟一段时间以避免重复触发
-        Timer::after(Duration::from_millis(50)).await;
+        Timer::after(Duration::from_millis(100_050)).await;
     }
 
     // for inspiration have a look at the examples at https://github.com/esp-rs/esp-hal/tree/esp-hal-v~1.0/examples
