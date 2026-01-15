@@ -52,12 +52,16 @@ pub async fn control_led(
 
 #[embassy_executor::task]
 pub async fn control_btn(
-    btn: Input<'static>
+    up_btn: Input<'static>,
+    zero_btn: Input<'static>,
+    down_btn: Input<'static>
 ) {
     // 初始化计数器
     let mut counter: u32 = 0;
     // 记录上一次按键状态，用于检测边沿
-    let mut last_btn_state = btn.is_high();
+    let mut last_up_state = up_btn.is_high();
+    let mut last_zero_state = zero_btn.is_high();
+    let mut last_down_state = down_btn.is_high();
 
     // 初始化按键（GPIO4，上拉输入模式）
     // let mut btn = Output::new(esp_hal::gpio::IO::new(esp_hal::gpio::IO4).into(), false);
@@ -68,19 +72,32 @@ pub async fn control_btn(
     // update_led(&mut led, option, &mut led_current_state);
 
     loop {
-        let current_btn_state = btn.is_high();
+        let current_up_state = up_btn.is_high();
+        let current_zero_state = zero_btn.is_high();
+        let current_down_state = down_btn.is_high();
         
         // 检测下降沿（按钮被按下）
-        if last_btn_state && !current_btn_state {
+        if last_up_state && !current_up_state {
             counter += 1; // 计数器递增
             println!("按钮被按下！当前计数值：{}", counter);
             
             // 更新显示屏上的计数值
-            display_manager::update_display_content(&format!("Count: {}", counter), 0, 0);
+            display_manager::update_display_content(&format!("Count Up: {}", counter), 0, 0);
+        } else if last_zero_state && !current_zero_state {
+            counter = 0; // 计数器重置为0
+            println!("按钮被按下！当前计数值：{}", counter);
+            
+            // 刷新显示屏上的计数值
+            display_manager::update_display_content(&format!("Count Zero: {}", counter), 0, 0);
+        } else if last_down_state && !current_down_state {
+            counter -= 1; // 计数器递减
+            display_manager::update_display_content(&format!("Count Down: {}", counter), 0, 0);
         }
         
         // 更新上一次按钮状态
-        last_btn_state = current_btn_state;
+        last_up_state = current_up_state;
+        last_zero_state = current_zero_state;
+        last_down_state = current_down_state;
         
         // 延迟一段时间以避免重复触发
         Timer::after(Duration::from_millis(50)).await;

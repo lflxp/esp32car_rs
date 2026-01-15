@@ -57,6 +57,8 @@ async fn main(spawner: Spawner) -> ! {
     let timg0_peripheral = peripherals.TIMG0;
     let _gpio4 = peripherals.GPIO4;
     let gpio9 = peripherals.GPIO9;
+    let gpio0 = peripherals.GPIO0;
+    let gpio39 = peripherals.GPIO39;
     let gpio17 = peripherals.GPIO17;
     let gpio40 = peripherals.GPIO40;
     let gpio41 = peripherals.GPIO41;
@@ -120,8 +122,10 @@ async fn main(spawner: Spawner) -> ! {
     spawner.spawn(haldemo::rgb_led(rmt_peripheral, rgb_led_pin)).unwrap();
 
     // 初始化按键（GPIO40，上拉输入模式）
-    let btn = Input::new(gpio40, InputConfig::default().with_pull(Pull::Up));
-    spawner.spawn(haldemo::control_btn(btn)).unwrap();
+    let up = Input::new(gpio40, InputConfig::default().with_pull(Pull::Up));
+    let zero = Input::new(gpio0, InputConfig::default().with_pull(Pull::Up));
+    let down = Input::new(gpio39, InputConfig::default().with_pull(Pull::Up));
+    spawner.spawn(haldemo::control_btn(up, zero, down)).unwrap();
 
     loop {
         println!("Hello World!");
