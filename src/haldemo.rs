@@ -1,15 +1,18 @@
 use esp_hal_smartled::SmartLedsAdapter;
 use embassy_time::{Duration, Timer};
-use esp_hal::gpio::Output;
-use esp_hal::ledc::{channel, timer, Ledc, LowSpeed, LSGlobalClkSource};
-use esp_hal::ledc::channel::ChannelIFace;
-use esp_hal::ledc::timer::TimerIFace;
-use esp_hal::gpio::DriveMode;
 
 use esp_println::{println};
 // use blocking_network_stack::Stack;
-use esp_hal::rmt::Rmt;
-use esp_hal::time::Rate;
+use esp_hal::{
+    gpio::{Level, Output, Input, DriveMode},
+    ledc::{
+        channel::{self, ChannelIFace},
+        timer::{self, TimerIFace},
+        Ledc, LowSpeed, LSGlobalClkSource
+    },
+    time::Rate,
+    rmt::Rmt,
+};
 
 // use esp_radio::ble::controller::BleConnector;
 use {esp_backtrace as _, esp_println as _};
@@ -17,6 +20,7 @@ use smart_leds::{RGB8, SmartLedsWrite as _};
 extern crate alloc;
 
 use crate::display_manager;
+use alloc::format;
 
 #[embassy_executor::task]
 pub async fn run() {
@@ -48,21 +52,66 @@ pub async fn control_led(
 
 #[embassy_executor::task]
 pub async fn control_btn(
-    mut led: Output<'static>
+    btn: Input<'static>
 ) {
+    // 初始化计数器
+    let mut counter: u32 = 0;
+    // 记录上一次按键状态，用于检测边沿
+    let mut last_btn_state = btn.is_high();
+
     // 初始化按键（GPIO4，上拉输入模式）
     // let mut btn = Output::new(esp_hal::gpio::IO::new(esp_hal::gpio::IO4).into(), false);
+    println!("按钮计数功能已启动！");
+    println!("初始计数值：{}", counter);
+
+    // // 调用时传入状态引用
+    // update_led(&mut led, option, &mut led_current_state);
+
     loop {
-        println!("LED on");
-        led.set_high();
-        // 更新OLED第1、2、3行显示
-        display_manager::update_display_content("AESP32-S3 LED: ON Active", 0, 0);
-        Timer::after(Duration::from_millis(1500)).await;
-        println!("LED off");
-        led.set_low();
-        // 更新OLED第1、2、3行显示
-        display_manager::update_display_content("BESP32-S3 LED: OFF Inactive", 0, 0);
-        Timer::after(Duration::from_millis(1500)).await; 
+        let current_btn_state = btn.is_high();
+        
+        // 检测下降沿（按钮被按下）
+        if last_btn_state && !current_btn_state {
+            counter += 1; // 计数器递增
+            println!("按钮被按下！当前计数值：{}", counter);
+            
+            // 更新显示屏上的计数值
+            display_manager::update_display_content(&format!("Count: {}", counter), 0, 0);
+        }
+        
+        // 更新上一次按钮状态
+        last_btn_state = current_btn_state;
+        
+        // 延迟一段时间以避免重复触发
+        Timer::after(Duration::from_millis(50)).await;
+    }
+}
+
+/// 根据当前选项更新LED状态（示例：不同选项对应不同LED状态）
+fn update_led(led: &mut Output<'_>, option: u8, led_state: &mut bool) {
+    match option {
+        0 => {
+            led.set_level(Level::Low);
+            *led_state = false;    // 选项0：LED灭
+        },
+        1 => {
+            led.set_level(Level::High);
+            *led_state = true;     // 选项1：LED亮
+        },
+        2 => {
+            // 根据当前状态翻转LED
+            if *led_state {
+                led.set_level(Level::Low);
+                *led_state = false;
+            } else {
+                led.set_level(Level::High);
+                *led_state = true;
+            }
+        },
+        _ => {
+            led.set_level(Level::Low);
+            *led_state = false;
+        },
     }
 }
 
