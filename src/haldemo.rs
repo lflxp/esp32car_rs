@@ -47,6 +47,26 @@ pub async fn control_led(
 }
 
 #[embassy_executor::task]
+pub async fn control_btn(
+    mut led: Output<'static>
+) {
+    // 初始化按键（GPIO4，上拉输入模式）
+    // let mut btn = Output::new(esp_hal::gpio::IO::new(esp_hal::gpio::IO4).into(), false);
+    loop {
+        println!("LED on");
+        led.set_high();
+        // 更新OLED第1、2、3行显示
+        display_manager::update_display_content("AESP32-S3 LED: ON Active", 0, 0);
+        Timer::after(Duration::from_millis(1500)).await;
+        println!("LED off");
+        led.set_low();
+        // 更新OLED第1、2、3行显示
+        display_manager::update_display_content("BESP32-S3 LED: OFF Inactive", 0, 0);
+        Timer::after(Duration::from_millis(1500)).await; 
+    }
+}
+
+#[embassy_executor::task]
 pub async fn control_led16(mut led: Output<'static>) {
     loop {
         println!("LED16 on");

@@ -12,7 +12,7 @@ use embassy_executor::Spawner;
 use embassy_time::{Duration, Timer};
 use esp_hal::clock::CpuClock;
 use esp_hal::timer::timg::TimerGroup;
-use esp_hal::gpio::{Level, Output, OutputConfig};
+use esp_hal::gpio::{Level, Output, OutputConfig, Pull, Input, InputConfig};
 use esp_hal::ledc::Ledc;
 use esp_hal::i2c::master::{Config, I2c};
 
@@ -58,6 +58,7 @@ async fn main(spawner: Spawner) -> ! {
     let gpio4 = peripherals.GPIO4;
     let gpio9 = peripherals.GPIO9;
     let gpio17 = peripherals.GPIO17;
+    let gpio40 = peripherals.GPIO40;
     let gpio41 = peripherals.GPIO41;
     let gpio42 = peripherals.GPIO42;
     // let gpio47 = peripherals.GPIO47;
@@ -103,8 +104,8 @@ async fn main(spawner: Spawner) -> ! {
     println!("Start busy loop on main");
 
     // 初始化普通 LED (GPIO 17)
-    let led = Output::new(gpio4, Level::Low, OutputConfig::default());
-    spawner.spawn(haldemo::control_led(led)).unwrap();
+    // let led = Output::new(gpio4, Level::Low, OutputConfig::default());
+    // spawner.spawn(haldemo::control_led(led)).unwrap();
     
     // 初始化硬件 LEDC 用于呼吸灯效果 (GPIO 18) 和舵机控制 (GPIO 16)
     let ledc = Ledc::new(ledc_peripheral);
@@ -118,10 +119,70 @@ async fn main(spawner: Spawner) -> ! {
     let rgb_led_pin = Output::new(gpio48, Level::Low, OutputConfig::default());
     spawner.spawn(haldemo::rgb_led(rmt_peripheral, rgb_led_pin)).unwrap();
 
+    // 初始化按键（GPIO40，上拉输入模式）
+    let btn = Input::new(gpio40, InputConfig::default().with_pull(Pull::Up));
+
+    // 初始化计数器
+    let mut counter: u32 = 0;
+    // 记录上一次按键状态，用于检测边沿
+    let mut last_btn_state = btn.is_high();
+
+    println!("按钮计数功能已启动！");
+    println!("初始计数值：{}", counter);
+    // 在需要使用update_led的地方添加状态变量
+    // let mut led_current_state = false; // 初始状态为低电平
+
+    // // 调用时传入状态引用
+    // update_led(&mut led, option, &mut led_current_state);
+
     loop {
-        println!("Hello world!");
-        Timer::after(Duration::from_millis(1_000)).await;
+        // 读取当前按钮状态
+        let current_btn_state = btn.is_high();
+        
+        // 检测下降沿（按钮被按下）
+        if last_btn_state && !current_btn_state {
+            counter += 1; // 计数器递增
+            println!("按钮被按下！当前计数值：{}", counter);
+            
+            // 更新显示屏上的计数值
+            display_manager::update_display_content(&format!("Count: {}", counter), 0, 0);
+        }
+        
+        // 更新上一次按钮状态
+        last_btn_state = current_btn_state;
+        
+        // 延迟一段时间以避免重复触发
+        Timer::after(Duration::from_millis(50)).await;
     }
 
     // for inspiration have a look at the examples at https://github.com/esp-rs/esp-hal/tree/esp-hal-v~1.0/examples
+}
+
+
+/// 根据当前选项更新LED状态（示例：不同选项对应不同LED状态）
+fn update_led(led: &mut Output<'_>, option: u8, led_state: &mut bool) {
+    match option {
+        0 => {
+            led.set_level(Level::Low);
+            *led_state = false;    // 选项0：LED灭
+        },
+        1 => {
+            led.set_level(Level::High);
+            *led_state = true;     // 选项1：LED亮
+        },
+        2 => {
+            // 根据当前状态翻转LED
+            if *led_state {
+                led.set_level(Level::Low);
+                *led_state = false;
+            } else {
+                led.set_level(Level::High);
+                *led_state = true;
+            }
+        },
+        _ => {
+            led.set_level(Level::Low);
+            *led_state = false;
+        },
+    }
 }
