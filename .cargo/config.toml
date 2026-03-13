@@ -1,15 +1,11 @@
-[target.xtensa-esp32s3-none-elf]
-runner = "espflash flash --monitor --chip esp32s3 --log-format defmt"
+[target.xtensa-esp32s3-espidf]
+runner = "espflash flash --monitor --chip esp32s3"
 
 [env]
-DEFMT_LOG="info"
+ESP_IDF_VERSION = "v5.4"
 
 [build]
-rustflags = [
-  "-C", "link-arg=-nostartfiles",
-]
-
-target = "xtensa-esp32s3-none-elf"
+target = "xtensa-esp32s3-espidf"
 
 [unstable]
-build-std = ["alloc", "core"]
+build-std = ["std", "panic_abort"]

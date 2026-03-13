@@ -1,0 +1,11 @@
+[target.xtensa-esp32s3-espidf]
+runner = "espflash flash --monitor --chip esp32s3"
+
+[env]
+ESP_IDF_VERSION = "v5.4"
+
+[build]
+target = "xtensa-esp32s3-espidf"
+
+[unstable]
+build-std = ["std", "panic_abort"]
