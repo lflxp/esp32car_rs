@@ -55,7 +55,7 @@ async fn main(spawner: Spawner) -> ! {
     // Extract peripherals
     let wifi_peripheral = peripherals.WIFI;
     let timg0_peripheral = peripherals.TIMG0;
-    let _gpio4 = peripherals.GPIO4;
+    let gpio4 = peripherals.GPIO4;
     let gpio9 = peripherals.GPIO9;
     let gpio0 = peripherals.GPIO0;
     let gpio39 = peripherals.GPIO39;
@@ -104,6 +104,13 @@ async fn main(spawner: Spawner) -> ! {
     // spawner.spawn(wifi::wifi_and_ble_connect(SSID, PASSWORD, wifi_peripheral, bt_peripheral)).unwrap(); 
 
     println!("Start busy loop on main");
+
+    let mqtt_led = Output::new(gpio4, Level::Low, OutputConfig::default());
+    spawner.spawn(rustdemo1::mqtt::mqtt_led_control_task(mqtt_led)).unwrap();
+    println!("MQTT LED control task spawned on GPIO4");
+    
+    spawner.spawn(rustdemo1::mqtt::wifi_mqtt_task(SSID, PASSWORD, wifi_peripheral)).unwrap();
+    println!("WiFi + MQTT task spawned");
 
     // 初始化普通 LED (GPIO 17)
     // let led = Output::new(gpio4, Level::Low, OutputConfig::default());

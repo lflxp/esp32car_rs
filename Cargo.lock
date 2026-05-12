@@ -1670,6 +1670,7 @@ dependencies = [
  "esp-radio",
  "esp-rtos",
  "fugit",
+ "heapless 0.8.0",
  "smart-leds",
  "smoltcp",
  "ssd1306",

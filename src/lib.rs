@@ -3,5 +3,5 @@
 pub mod display_manager;
 pub mod wifi;
 pub mod haldemo;
-// pub mod mqtt;
+pub mod mqtt;
 pub mod ble;

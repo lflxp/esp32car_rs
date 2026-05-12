@@ -1,155 +1,557 @@
-use core::str::FromStr;
-use embassy_executor::Spawner;
-use embassy_net::{Ipv4Address, TcpSocket};
+use core::str;
+use embassy_sync::signal::Signal;
 use embassy_time::{Duration, Timer};
-use esp_hal::{
-    peripherals::{Peripherals, WIFI},
-    prelude::*,
-    timer::timg::TimerGroup,
-    Rng,
-};
-use esp_backtrace as _;
+use esp_hal::gpio::Output;
+use esp_hal::rng::Rng;
+use esp_hal::time::Instant;
 use esp_println::println;
-use mqttrs::{
-    Client, Connect, ConnectReturnCode, Packet, Publish, QoS, QosPid,
-};
-use heapless::Vec;
-use wifi::WifiCredentials;
+use blocking_network_stack::Stack;
+use smoltcp::wire::IpAddress;
+use smoltcp::iface::{SocketSet, SocketStorage};
+use smoltcp::wire::DhcpOption;
+use core::net::Ipv4Addr;
+use embedded_io::{Read, Write};
+use esp_radio::wifi::{ClientConfig, ModeConfig};
 
-// MQTT 配置
-const MQTT_BROKER: &str = "broker.hivemq.com";  // 公共 MQTT 服务器
-const MQTT_PORT: u16 = 1883;
-const MQTT_CLIENT_ID: &str = "esp32-client";
-const MQTT_TOPIC: &str = "esp32/sensors/temperature";
-const MQTT_USERNAME: Option<&str> = None;  // 如果需要认证
-const MQTT_PASSWORD: Option<&str> = None;  // 如果需要认证
+use crate::display_manager;
+extern crate alloc;
+use alloc::format;
 
-// WiFi 配置 - 请修改为你的网络设置
-const WIFI_SSID: &str = "your_wifi_ssid";
-const WIFI_PASSWORD: &str = "your_wifi_password";
+pub const MQTT_BROKER: [u8; 4] = [192, 168, 3, 23];
+pub const MQTT_PORT: u16 = 1883;
+pub const MQTT_CLIENT_ID: &str = "esp32s3-led";
+pub const MQTT_TOPIC: &str = "esp32/led/cmd";
+pub const MQTT_USERNAME: &str = "admin";
+pub const MQTT_PASSWORD: &str = "elastic28003x";
 
-async fn run_mqtt_client(stack: &'static embassy_net::Stack<'static>) {
-    println!("Starting MQTT client...");
+static LED_COMMAND: Signal<embassy_sync::blocking_mutex::raw::CriticalSectionRawMutex, LedCommand> = Signal::new();
+
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub enum LedCommand {
+    On,
+    Off,
+    Unknown,
+}
+
+impl LedCommand {
+    pub fn from_json(data: &[u8]) -> Self {
+        let json_str = str::from_utf8(data).unwrap_or("");
+        
+        let json_lower = json_str.to_lowercase();
+        
+        if json_lower.contains("\"led\"") {
+            if json_lower.contains("\"on\"") {
+                return LedCommand::On;
+            } else if json_lower.contains("\"off\"") {
+                return LedCommand::Off;
+            }
+        }
+        
+        if json_lower.contains("\"state\"") {
+            if json_lower.contains("\"on\"") {
+                return LedCommand::On;
+            } else if json_lower.contains("\"off\"") {
+                return LedCommand::Off;
+            }
+        }
+        
+        if json_lower.trim() == "on" {
+            return LedCommand::On;
+        } else if json_lower.trim() == "off" {
+            return LedCommand::Off;
+        }
+        
+        LedCommand::Unknown
+    }
+}
+
+#[embassy_executor::task]
+pub async fn mqtt_led_control_task(mut led: Output<'static>) {
+    println!("MQTT LED control task started");
     
-    // 解析 MQTT 服务器地址
-    let addrs = embassy_net::dns::resolve(stack, MQTT_BROKER).await;
-    if addrs.is_empty() {
-        println!("Failed to resolve MQTT broker hostname");
+    loop {
+        match LED_COMMAND.try_take() {
+            Some(cmd) => {
+                match cmd {
+                    LedCommand::On => {
+                        led.set_high();
+                        println!("LED turned ON via MQTT");
+                        display_manager::update_display_content("MQTT LED: ON", 0, 0);
+                    }
+                    LedCommand::Off => {
+                        led.set_low();
+                        println!("LED turned OFF via MQTT");
+                        display_manager::update_display_content("MQTT LED: OFF", 0, 0);
+                    }
+                    LedCommand::Unknown => {
+                        println!("Unknown LED command received");
+                    }
+                }
+            }
+            None => {}
+        }
+        
+        Timer::after(Duration::from_millis(100)).await;
+    }
+}
+
+pub fn set_led_command(cmd: LedCommand) {
+    LED_COMMAND.signal(cmd);
+}
+
+fn encode_remaining_length(len: usize) -> (usize, [u8; 4]) {
+    let mut bytes = [0u8; 4];
+    let mut idx = 0;
+    let mut value = len;
+    
+    loop {
+        let mut byte = (value % 128) as u8;
+        value /= 128;
+        if value > 0 {
+            byte |= 0x80;
+        }
+        bytes[idx] = byte;
+        idx += 1;
+        if value == 0 {
+            break;
+        }
+    }
+    (idx, bytes)
+}
+
+fn decode_remaining_length(buf: &[u8]) -> Result<(usize, usize), &'static str> {
+    let mut multiplier = 1;
+    let mut value = 0;
+    let mut idx = 0;
+    
+    loop {
+        if idx >= buf.len() {
+            return Err("Buffer too small");
+        }
+        let byte = buf[idx];
+        idx += 1;
+        value += ((byte & 0x7F) as usize) * multiplier;
+        multiplier *= 128;
+        if (byte & 0x80) == 0 {
+            break;
+        }
+        if multiplier > 128 * 128 * 128 {
+            return Err("Malformed remaining length");
+        }
+    }
+    
+    Ok((value, idx))
+}
+
+fn build_connect_packet(client_id: &str, username: &str, password: &str) -> heapless::Vec<u8, 512> {
+    let mut packet = heapless::Vec::new();
+    
+    let protocol_name: &[u8] = b"\x00\x04MQTT";
+    let protocol_level = 0x04u8;
+    let connect_flags = 0xC2u8;
+    let keep_alive: [u8; 2] = [0x00, 0x3C];
+    
+    let client_id_bytes = client_id.as_bytes();
+    let client_id_len = (client_id_bytes.len() as u16).to_be_bytes();
+    
+    let username_bytes = username.as_bytes();
+    let username_len = (username_bytes.len() as u16).to_be_bytes();
+    
+    let password_bytes = password.as_bytes();
+    let password_len = (password_bytes.len() as u16).to_be_bytes();
+    
+    let remaining_len = protocol_name.len() + 1 + 1 + 2 
+        + 2 + client_id_bytes.len()
+        + 2 + username_bytes.len()
+        + 2 + password_bytes.len();
+    let (len_bytes_count, len_bytes) = encode_remaining_length(remaining_len);
+    
+    packet.push(0x10).ok();
+    for i in 0..len_bytes_count {
+        packet.push(len_bytes[i]).ok();
+    }
+    
+    packet.extend_from_slice(protocol_name).ok();
+    packet.push(protocol_level).ok();
+    packet.push(connect_flags).ok();
+    packet.extend_from_slice(&keep_alive).ok();
+    packet.extend_from_slice(&client_id_len).ok();
+    packet.extend_from_slice(client_id_bytes).ok();
+    packet.extend_from_slice(&username_len).ok();
+    packet.extend_from_slice(username_bytes).ok();
+    packet.extend_from_slice(&password_len).ok();
+    packet.extend_from_slice(password_bytes).ok();
+    
+    packet
+}
+
+fn build_subscribe_packet(topic: &str, packet_id: u16) -> heapless::Vec<u8, 256> {
+    let mut packet = heapless::Vec::new();
+    
+    let topic_bytes = topic.as_bytes();
+    let topic_len = (topic_bytes.len() as u16).to_be_bytes();
+    let pid = packet_id.to_be_bytes();
+    
+    let remaining_len = 2 + 2 + topic_bytes.len() + 1;
+    let (len_bytes_count, len_bytes) = encode_remaining_length(remaining_len);
+    
+    packet.push(0x82).ok();
+    for i in 0..len_bytes_count {
+        packet.push(len_bytes[i]).ok();
+    }
+    
+    packet.extend_from_slice(&pid).ok();
+    packet.extend_from_slice(&topic_len).ok();
+    packet.extend_from_slice(topic_bytes).ok();
+    packet.push(0x00).ok();
+    
+    packet
+}
+
+fn build_pingreq_packet() -> [u8; 2] {
+    [0xC0, 0x00]
+}
+
+fn parse_connack(buf: &[u8]) -> Result<bool, &'static str> {
+    if buf.len() < 4 {
+        return Err("CONNACK too short");
+    }
+    if buf[0] != 0x20 {
+        return Err("Not a CONNACK");
+    }
+    let return_code = buf[3];
+    Ok(return_code == 0x00)
+}
+
+fn parse_suback(buf: &[u8]) -> Result<bool, &'static str> {
+    if buf.len() < 5 {
+        return Err("SUBACK too short");
+    }
+    if buf[0] != 0x90 {
+        return Err("Not a SUBACK");
+    }
+    let return_code = buf[4];
+    Ok(return_code == 0x00)
+}
+
+fn parse_publish(buf: &[u8]) -> Result<(&str, &[u8]), &'static str> {
+    if buf.len() < 2 {
+        return Err("PUBLISH too short");
+    }
+    let fixed_header = buf[0];
+    if (fixed_header & 0xF0) != 0x30 {
+        return Err("Not a PUBLISH");
+    }
+    
+    let (remaining_len, header_len) = decode_remaining_length(&buf[1..])?;
+    let data_start = 1 + header_len;
+    
+    if buf.len() < data_start + 2 {
+        return Err("PUBLISH missing topic length");
+    }
+    
+    let topic_len = ((buf[data_start] as usize) << 8) | (buf[data_start + 1] as usize);
+    let topic_start = data_start + 2;
+    let topic_end = topic_start + topic_len;
+    
+    if buf.len() < topic_end {
+        return Err("PUBLISH incomplete topic");
+    }
+    
+    let topic = str::from_utf8(&buf[topic_start..topic_end]).map_err(|_| "Invalid UTF-8 topic")?;
+    
+    let qos = (fixed_header >> 1) & 0x03;
+    let payload_start = if qos > 0 { topic_end + 2 } else { topic_end };
+    let payload = &buf[payload_start..data_start + remaining_len];
+    
+    Ok((topic, payload))
+}
+
+fn timestamp() -> smoltcp::time::Instant {
+    smoltcp::time::Instant::from_micros(
+        esp_hal::time::Instant::now()
+            .duration_since_epoch()
+            .as_micros() as i64,
+    )
+}
+
+pub fn create_interface(device: &mut esp_radio::wifi::WifiDevice) -> smoltcp::iface::Interface {
+    smoltcp::iface::Interface::new(
+        smoltcp::iface::Config::new(smoltcp::wire::HardwareAddress::Ethernet(
+            smoltcp::wire::EthernetAddress::from_bytes(&device.mac_address()),
+        )),
+        device,
+        timestamp(),
+    )
+}
+
+#[embassy_executor::task]
+pub async fn wifi_mqtt_task(
+    ssid: &'static str,
+    password: &'static str,
+    wifi_peripheral: esp_hal::peripherals::WIFI<'static>,
+) {
+    println!("Starting WiFi + MQTT task...");
+    
+    let radio_init = match esp_radio::init() {
+        Ok(r) => r,
+        Err(e) => {
+            println!("Failed to initialize radio: {:?}", e);
+            return;
+        }
+    };
+    
+    let (mut wifi_controller, interfaces) = match esp_radio::wifi::new(&radio_init, wifi_peripheral, Default::default()) {
+        Ok(result) => result,
+        Err(e) => {
+            println!("Failed to initialize WiFi: {:?}", e);
+            return;
+        }
+    };
+    
+    let mut device = interfaces.sta;
+    let iface = create_interface(&mut device);
+    
+    let mut socket_set_entries: [SocketStorage; 3] = Default::default();
+    let mut socket_set = SocketSet::new(&mut socket_set_entries[..]);
+    let mut dhcp_socket = smoltcp::socket::dhcpv4::Socket::new();
+    dhcp_socket.set_outgoing_options(&[DhcpOption {
+        kind: 12,
+        data: b"esp32-mqtt",
+    }]);
+    socket_set.add(dhcp_socket);
+    
+    let rng = Rng::new();
+    let now = || Instant::now().duration_since_epoch().as_millis();
+    let stack = Stack::new(iface, device, socket_set, now, rng.random());
+    
+    let _ = wifi_controller.set_power_saving(esp_radio::wifi::PowerSaveMode::None);
+    
+    let client_config = ModeConfig::Client(
+        ClientConfig::default()
+            .with_ssid(ssid.into())
+            .with_password(password.into()),
+    );
+    
+    if wifi_controller.set_config(&client_config).is_err() {
+        println!("Failed to set WiFi config");
         return;
     }
     
-    let server_ip = addrs[0];
-    println!("Connecting to MQTT broker at {}:{}", server_ip, MQTT_PORT);
+    if wifi_controller.start().is_err() {
+        println!("Failed to start WiFi");
+        return;
+    }
+    
+    println!("Connecting to WiFi: {}", ssid);
+    display_manager::update_display_content(&format!("WiFi: {}", ssid), 0, 0);
+    
+    let mut wifi_retry_count = 0u32;
+    const MAX_WIFI_RETRIES: u32 = 10;
     
     loop {
-        match connect_and_publish(stack, server_ip).await {
-            Ok(_) => {
-                println!("MQTT session completed successfully");
+        if wifi_controller.connect().is_err() {
+            wifi_retry_count += 1;
+            println!("WiFi connect attempt {} failed", wifi_retry_count);
+            if wifi_retry_count >= MAX_WIFI_RETRIES {
+                println!("Max WiFi retries reached, restarting...");
+                return;
             }
+            Timer::after_secs(2).await;
+            continue;
+        }
+        
+        let mut wait_count = 0u32;
+        loop {
+            match wifi_controller.is_connected() {
+                Ok(true) => {
+                    println!("WiFi connected!");
+                    break;
+                }
+                Ok(false) => {
+                    wait_count += 1;
+                    if wait_count > 50 {
+                        println!("WiFi connection timeout, retrying...");
+                        break;
+                    }
+                }
+                Err(e) => {
+                    println!("WiFi connection error: {:?}, retrying...", e);
+                    break;
+                }
+            }
+            Timer::after(Duration::from_millis(100)).await;
+        }
+        
+        if let Ok(true) = wifi_controller.is_connected() {
+            break;
+        }
+        
+        wifi_retry_count += 1;
+        if wifi_retry_count >= MAX_WIFI_RETRIES {
+            println!("Max WiFi retries reached");
+            return;
+        }
+        
+        Timer::after_secs(2).await;
+    }
+    
+    println!("Waiting for IP address...");
+    display_manager::update_display_content("Getting IP...", 1, 0);
+    
+    loop {
+        stack.work();
+        
+        if stack.is_iface_up() {
+            if let Ok(ip_info) = stack.get_ip_info() {
+                println!("Got IP: {:?}", ip_info.ip);
+                display_manager::update_display_content(&format!("IP: {}", ip_info.ip), 1, 0);
+                break;
+            }
+        }
+        
+        Timer::after(Duration::from_millis(100)).await;
+    }
+    
+    let broker_addr = IpAddress::Ipv4(Ipv4Addr::new(
+        MQTT_BROKER[0], MQTT_BROKER[1], MQTT_BROKER[2], MQTT_BROKER[3]
+    ));
+    
+    println!("Starting MQTT subscription to {}", MQTT_TOPIC);
+    
+    let mut rx_buffer = [0u8; 4096];
+    let mut tx_buffer = [0u8; 4096];
+    let mut socket = stack.get_socket(&mut rx_buffer, &mut tx_buffer);
+    
+    loop {
+        println!("Connecting to MQTT broker at {}:{}", broker_addr, MQTT_PORT);
+        display_manager::update_display_content("MQTT: Connecting...", 1, 0);
+        
+        match socket.open(broker_addr, MQTT_PORT) {
+            Ok(_) => {}
             Err(e) => {
-                println!("MQTT error: {:?}", e);
-                println!("Reconnecting in 5 seconds...");
+                println!("Failed to open socket: {:?}", e);
                 Timer::after_secs(5).await;
+                continue;
             }
         }
-    }
-}
-
-async fn connect_and_publish(
-    stack: &'static embassy_net::Stack<'static>,
-    server_ip: embassy_net::IpAddress,
-) -> Result<(), &'static str> {
-    // 创建 TCP socket
-    let mut socket = TcpSocket::new(stack, &mut []);
-    
-    // 连接到 MQTT 服务器
-    socket
-        .connect((server_ip, MQTT_PORT))
-        .await
-        .map_err(|_| "Failed to connect to MQTT server")?;
-    
-    println!("Connected to MQTT server");
-    
-    // 准备 MQTT 连接包
-    let connect = Connect {
-        protocol: mqttrs::Protocol::MQTT311,
-        keep_alive: 60,
-        client_id: MQTT_CLIENT_ID.into(),
-        clean_session: true,
-        last_will: None,
-        username: MQTT_USERNAME.map(|s| s.into()),
-        password: MQTT_PASSWORD.map(|s| s.as_bytes().into()),
-    };
-    
-    // 发送连接请求
-    let packet = Packet::Connect(connect);
-    let mut buf = [0u8; 1024];
-    let len = mqttrs::encode_slice(&packet, &mut buf).map_err(|_| "Failed to encode CONNECT")?;
-    
-    socket.write_all(&buf[..len]).await.map_err(|_| "Failed to send CONNECT")?;
-    socket.flush().await.map_err(|_| "Failed to flush socket")?;
-    
-    // 等待连接响应
-    let mut resp_buf = [0u8; 1024];
-    let n = socket.read(&mut resp_buf).await.map_err(|_| "Failed to read CONNACK")?;
-    
-    let packet = mqttrs::decode(&resp_buf[..n]).map_err(|_| "Failed to decode CONNACK")?;
-    
-    match packet {
-        Packet::Connack(connack) => {
-            if connack.code == ConnectReturnCode::Accepted {
-                println!("MQTT connection accepted");
-            } else {
-                return Err("MQTT connection rejected");
-            }
+        
+        let connect_packet = build_connect_packet(MQTT_CLIENT_ID, MQTT_USERNAME, MQTT_PASSWORD);
+        if socket.write_all(&connect_packet).is_err() {
+            println!("Failed to send CONNECT");
+            continue;
         }
-        _ => return Err("Unexpected packet type"),
-    }
-    
-    // 发布消息循环
-    let mut counter = 0;
-    loop {
-        counter += 1;
+        let _ = socket.flush();
         
-        // 模拟传感器数据
-        let temperature = 20.0 + (counter as f32 * 0.1).sin() * 5.0;
-        let message = format!("{{\"device\":\"esp32\",\"temp\":{:.2},\"counter\":{}}}", temperature, counter);
-        
-        println!("Publishing: {}", message);
-        
-        // 创建发布包
-        let publish = Publish {
-            dup: false,
-            retain: false,
-            topic_name: MQTT_TOPIC.into(),
-            qospid: QosPid::AtMostOnce,
-            payload: message.as_bytes().into(),
+        let mut resp_buf = [0u8; 256];
+        let n = match socket.read(&mut resp_buf) {
+            Ok(n) => n,
+            Err(e) => {
+                println!("Failed to read CONNACK: {:?}", e);
+                continue;
+            }
         };
         
-        let packet = Packet::Publish(publish);
-        let len = mqttrs::encode_slice(&packet, &mut buf).map_err(|_| "Failed to encode PUBLISH")?;
-        
-        socket.write_all(&buf[..len]).await.map_err(|_| "Failed to send PUBLISH")?;
-        socket.flush().await.map_err(|_| "Failed to flush socket")?;
-        
-        // 等待 2 秒后发送下一条消息
-        Timer::after_secs(2).await;
-        
-        // 检查连接状态（简单实现）
-        if counter % 10 == 0 {
-            // 可以在这里添加 ping 请求来保持连接
-            let ping = Packet::Pingreq;
-            let len = mqttrs::encode_slice(&ping, &mut buf).map_err(|_| "Failed to encode PINGREQ")?;
-            socket.write_all(&buf[..len]).await.map_err(|_| "Failed to send PINGREQ")?;
-            socket.flush().await.map_err(|_| "Failed to flush socket")?;
+        match parse_connack(&resp_buf[..n]) {
+            Ok(true) => {
+                println!("MQTT connection accepted");
+                display_manager::update_display_content("MQTT: Connected!", 1, 0);
+            }
+            Ok(false) => {
+                println!("MQTT connection rejected");
+                Timer::after_secs(5).await;
+                continue;
+            }
+            Err(e) => {
+                println!("CONNACK parse error: {:?}", e);
+                continue;
+            }
         }
-    }
-}
-
-// 简单的 MQTT 解码器辅助函数
-fn decode_mqtt_response(buf: &[u8]) -> Result<Packet, &'static str> {
-    match mqttrs::decode(buf) {
-        Ok((packet, _)) => Ok(packet),
-        Err(_) => Err("Failed to decode MQTT packet"),
+        
+        let subscribe_packet = build_subscribe_packet(MQTT_TOPIC, 1);
+        if socket.write_all(&subscribe_packet).is_err() {
+            println!("Failed to send SUBSCRIBE");
+            continue;
+        }
+        let _ = socket.flush();
+        
+        let n = match socket.read(&mut resp_buf) {
+            Ok(n) => n,
+            Err(e) => {
+                println!("Failed to read SUBACK: {:?}", e);
+                continue;
+            }
+        };
+        
+        match parse_suback(&resp_buf[..n]) {
+            Ok(true) => {
+                println!("Subscribed to topic: {}", MQTT_TOPIC);
+                display_manager::update_display_content("MQTT: Subscribed!", 1, 0);
+            }
+            Ok(false) => {
+                println!("Subscribe failed");
+                continue;
+            }
+            Err(e) => {
+                println!("SUBACK parse error: {:?}", e);
+                continue;
+            }
+        }
+        
+        let mut recv_buf = [0u8; 2048];
+        let mut ping_counter = 0u32;
+        
+        println!("Entering MQTT message loop...");
+        
+        loop {
+            socket.work();
+            
+            match socket.read(&mut recv_buf) {
+                Ok(0) => {
+                    println!("Connection closed by broker");
+                    break;
+                }
+                Ok(n) => {
+                    if recv_buf[0] == 0x30 || recv_buf[0] == 0x32 || recv_buf[0] == 0x34 {
+                        match parse_publish(&recv_buf[..n]) {
+                            Ok((topic, payload)) => {
+                                println!("MQTT PUBLISH - Topic: '{}', Payload: {:?}", topic, payload);
+                                let cmd = LedCommand::from_json(payload);
+                                println!("Parsed command: {:?}", cmd);
+                                set_led_command(cmd);
+                            }
+                            Err(e) => {
+                                println!("Failed to parse PUBLISH: {:?}", e);
+                            }
+                        }
+                    } else if recv_buf[0] == 0xD0 {
+                        println!("PINGRESP received");
+                    }
+                }
+                Err(e) => {
+                    println!("Socket read error: {:?}, reconnecting...", e);
+                    break;
+                }
+            }
+            
+            ping_counter += 1;
+            if ping_counter >= 3000 {
+                let ping = build_pingreq_packet();
+                if socket.write_all(&ping).is_err() {
+                    println!("Failed to send PINGREQ, reconnecting...");
+                    break;
+                }
+                let _ = socket.flush();
+                ping_counter = 0;
+                println!("PINGREQ sent");
+            }
+            
+            Timer::after(Duration::from_millis(10)).await;
+        }
+        
+        socket.disconnect();
+        socket.close();
+        println!("Socket closed, waiting 3 seconds before reconnect...");
+        Timer::after_secs(3).await;
     }
 }
