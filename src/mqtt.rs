@@ -26,6 +26,9 @@ pub const MQTT_PASSWORD: &str = "elastic28003x";
 
 static LED_COMMAND: Signal<embassy_sync::blocking_mutex::raw::CriticalSectionRawMutex, LedCommand> = Signal::new();
 
+static mut RX_BUFFER: [u8; 4096] = [0u8; 4096];
+static mut TX_BUFFER: [u8; 4096] = [0u8; 4096];
+
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub enum LedCommand {
     On,
@@ -296,16 +299,20 @@ pub async fn wifi_mqtt_task(
     let radio_init = match esp_radio::init() {
         Ok(r) => r,
         Err(e) => {
-            println!("Failed to initialize radio: {:?}", e);
-            return;
+            println!("Failed to initialize radio: {:?}, will retry...", e);
+            loop {
+                Timer::after_secs(5).await;
+            }
         }
     };
     
     let (mut wifi_controller, interfaces) = match esp_radio::wifi::new(&radio_init, wifi_peripheral, Default::default()) {
         Ok(result) => result,
         Err(e) => {
-            println!("Failed to initialize WiFi: {:?}", e);
-            return;
+            println!("Failed to initialize WiFi: {:?}, will retry...", e);
+            loop {
+                Timer::after_secs(5).await;
+            }
         }
     };
     
@@ -334,224 +341,260 @@ pub async fn wifi_mqtt_task(
     );
     
     if wifi_controller.set_config(&client_config).is_err() {
-        println!("Failed to set WiFi config");
-        return;
+        println!("Failed to set WiFi config, will retry...");
+        loop {
+            Timer::after_secs(5).await;
+        }
     }
     
     if wifi_controller.start().is_err() {
-        println!("Failed to start WiFi");
-        return;
-    }
-    
-    println!("Connecting to WiFi: {}", ssid);
-    display_manager::update_display_content(&format!("WiFi: {}", ssid), 0, 0);
-    
-    let mut wifi_retry_count = 0u32;
-    const MAX_WIFI_RETRIES: u32 = 10;
-    
-    loop {
-        if wifi_controller.connect().is_err() {
-            wifi_retry_count += 1;
-            println!("WiFi connect attempt {} failed", wifi_retry_count);
-            if wifi_retry_count >= MAX_WIFI_RETRIES {
-                println!("Max WiFi retries reached, restarting...");
-                return;
-            }
-            Timer::after_secs(2).await;
-            continue;
-        }
-        
-        let mut wait_count = 0u32;
+        println!("Failed to start WiFi, will retry...");
         loop {
-            match wifi_controller.is_connected() {
-                Ok(true) => {
-                    println!("WiFi connected!");
-                    break;
-                }
-                Ok(false) => {
-                    wait_count += 1;
-                    if wait_count > 50 {
-                        println!("WiFi connection timeout, retrying...");
-                        break;
-                    }
-                }
-                Err(e) => {
-                    println!("WiFi connection error: {:?}, retrying...", e);
-                    break;
-                }
-            }
-            Timer::after(Duration::from_millis(100)).await;
+            Timer::after_secs(5).await;
         }
-        
-        if let Ok(true) = wifi_controller.is_connected() {
-            break;
-        }
-        
-        wifi_retry_count += 1;
-        if wifi_retry_count >= MAX_WIFI_RETRIES {
-            println!("Max WiFi retries reached");
-            return;
-        }
-        
-        Timer::after_secs(2).await;
-    }
-    
-    println!("Waiting for IP address...");
-    display_manager::update_display_content("Getting IP...", 1, 0);
-    
-    loop {
-        stack.work();
-        
-        if stack.is_iface_up() {
-            if let Ok(ip_info) = stack.get_ip_info() {
-                println!("Got IP: {:?}", ip_info.ip);
-                display_manager::update_display_content(&format!("IP: {}", ip_info.ip), 1, 0);
-                break;
-            }
-        }
-        
-        Timer::after(Duration::from_millis(100)).await;
     }
     
     let broker_addr = IpAddress::Ipv4(Ipv4Addr::new(
         MQTT_BROKER[0], MQTT_BROKER[1], MQTT_BROKER[2], MQTT_BROKER[3]
     ));
     
-    println!("Starting MQTT subscription to {}", MQTT_TOPIC);
-    
-    let mut rx_buffer = [0u8; 4096];
-    let mut tx_buffer = [0u8; 4096];
-    let mut socket = stack.get_socket(&mut rx_buffer, &mut tx_buffer);
-    
-    loop {
-        println!("Connecting to MQTT broker at {}:{}", broker_addr, MQTT_PORT);
-        display_manager::update_display_content("MQTT: Connecting...", 1, 0);
+    'main_loop: loop {
+        println!("Connecting to WiFi: {}", ssid);
+        display_manager::update_display_content(&format!("WiFi: {}", ssid), 0, 0);
         
-        match socket.open(broker_addr, MQTT_PORT) {
-            Ok(_) => {}
-            Err(e) => {
-                println!("Failed to open socket: {:?}", e);
-                Timer::after_secs(5).await;
-                continue;
-            }
-        }
+        let mut wifi_retry_count = 0u32;
+        const MAX_WIFI_RETRIES: u32 = 20;
         
-        let connect_packet = build_connect_packet(MQTT_CLIENT_ID, MQTT_USERNAME, MQTT_PASSWORD);
-        if socket.write_all(&connect_packet).is_err() {
-            println!("Failed to send CONNECT");
-            continue;
-        }
-        let _ = socket.flush();
-        
-        let mut resp_buf = [0u8; 256];
-        let n = match socket.read(&mut resp_buf) {
-            Ok(n) => n,
-            Err(e) => {
-                println!("Failed to read CONNACK: {:?}", e);
-                continue;
-            }
-        };
-        
-        match parse_connack(&resp_buf[..n]) {
-            Ok(true) => {
-                println!("MQTT connection accepted");
-                display_manager::update_display_content("MQTT: Connected!", 1, 0);
-            }
-            Ok(false) => {
-                println!("MQTT connection rejected");
-                Timer::after_secs(5).await;
-                continue;
-            }
-            Err(e) => {
-                println!("CONNACK parse error: {:?}", e);
-                continue;
-            }
-        }
-        
-        let subscribe_packet = build_subscribe_packet(MQTT_TOPIC, 1);
-        if socket.write_all(&subscribe_packet).is_err() {
-            println!("Failed to send SUBSCRIBE");
-            continue;
-        }
-        let _ = socket.flush();
-        
-        let n = match socket.read(&mut resp_buf) {
-            Ok(n) => n,
-            Err(e) => {
-                println!("Failed to read SUBACK: {:?}", e);
-                continue;
-            }
-        };
-        
-        match parse_suback(&resp_buf[..n]) {
-            Ok(true) => {
-                println!("Subscribed to topic: {}", MQTT_TOPIC);
-                display_manager::update_display_content("MQTT: Subscribed!", 1, 0);
-            }
-            Ok(false) => {
-                println!("Subscribe failed");
-                continue;
-            }
-            Err(e) => {
-                println!("SUBACK parse error: {:?}", e);
-                continue;
-            }
-        }
-        
-        let mut recv_buf = [0u8; 2048];
-        let mut ping_counter = 0u32;
-        
-        println!("Entering MQTT message loop...");
-        
-        loop {
-            socket.work();
-            
-            match socket.read(&mut recv_buf) {
-                Ok(0) => {
-                    println!("Connection closed by broker");
-                    break;
+        'wifi_connect: loop {
+            match wifi_controller.connect() {
+                Ok(_) => {}
+                Err(e) => {
+                    wifi_retry_count += 1;
+                    println!("WiFi connect attempt {} failed: {:?}", wifi_retry_count, e);
+                    if wifi_retry_count >= MAX_WIFI_RETRIES {
+                        println!("Max WiFi retries reached, waiting and restarting...");
+                        Timer::after_secs(10).await;
+                        continue 'main_loop;
+                    }
+                    Timer::after_secs(2).await;
+                    continue 'wifi_connect;
                 }
-                Ok(n) => {
-                    if recv_buf[0] == 0x30 || recv_buf[0] == 0x32 || recv_buf[0] == 0x34 {
-                        match parse_publish(&recv_buf[..n]) {
-                            Ok((topic, payload)) => {
-                                println!("MQTT PUBLISH - Topic: '{}', Payload: {:?}", topic, payload);
-                                let cmd = LedCommand::from_json(payload);
-                                println!("Parsed command: {:?}", cmd);
-                                set_led_command(cmd);
-                            }
-                            Err(e) => {
-                                println!("Failed to parse PUBLISH: {:?}", e);
-                            }
+            }
+            
+            let mut wait_count = 0u32;
+            'wait_connect: loop {
+                match wifi_controller.is_connected() {
+                    Ok(true) => {
+                        println!("WiFi connected!");
+                        break 'wifi_connect;
+                    }
+                    Ok(false) => {
+                        wait_count += 1;
+                        if wait_count > 100 {
+                            println!("WiFi connection timeout, retrying...");
+                            break 'wait_connect;
                         }
-                    } else if recv_buf[0] == 0xD0 {
-                        println!("PINGRESP received");
+                    }
+                    Err(e) => {
+                        println!("WiFi connection error: {:?}, retrying...", e);
+                        break 'wait_connect;
                     }
                 }
-                Err(e) => {
-                    println!("Socket read error: {:?}, reconnecting...", e);
-                    break;
-                }
+                Timer::after(Duration::from_millis(100)).await;
             }
             
-            ping_counter += 1;
-            if ping_counter >= 3000 {
-                let ping = build_pingreq_packet();
-                if socket.write_all(&ping).is_err() {
-                    println!("Failed to send PINGREQ, reconnecting...");
-                    break;
-                }
-                let _ = socket.flush();
-                ping_counter = 0;
-                println!("PINGREQ sent");
+            if let Ok(true) = wifi_controller.is_connected() {
+                break 'wifi_connect;
             }
             
-            Timer::after(Duration::from_millis(10)).await;
+            wifi_retry_count += 1;
+            if wifi_retry_count >= MAX_WIFI_RETRIES {
+                println!("Max WiFi retries reached, waiting and restarting...");
+                Timer::after_secs(10).await;
+                continue 'main_loop;
+            }
+            
+            Timer::after_secs(2).await;
         }
         
-        socket.disconnect();
-        socket.close();
-        println!("Socket closed, waiting 3 seconds before reconnect...");
-        Timer::after_secs(3).await;
+        println!("Waiting for IP address...");
+        display_manager::update_display_content("Getting IP...", 1, 0);
+        
+        let mut ip_wait_count = 0u32;
+        'get_ip: loop {
+            stack.work();
+            
+            if stack.is_iface_up() {
+                if let Ok(ip_info) = stack.get_ip_info() {
+                    println!("Got IP: {:?}", ip_info.ip);
+                    display_manager::update_display_content(&format!("IP: {}", ip_info.ip), 1, 0);
+                    break 'get_ip;
+                }
+            }
+            
+            ip_wait_count += 1;
+            if ip_wait_count > 200 {
+                println!("IP acquisition timeout, reconnecting WiFi...");
+                continue 'main_loop;
+            }
+            
+            Timer::after(Duration::from_millis(100)).await;
+        }
+        
+        println!("Starting MQTT subscription to {}", MQTT_TOPIC);
+        
+        #[allow(static_mut_refs)]
+        let mut socket = unsafe { 
+            stack.get_socket(&mut RX_BUFFER, &mut TX_BUFFER) 
+        };
+        
+        'mqtt_loop: loop {
+            if wifi_controller.is_connected().is_err() || matches!(wifi_controller.is_connected(), Ok(false)) {
+                println!("WiFi disconnected, reconnecting...");
+                continue 'main_loop;
+            }
+            
+            println!("Connecting to MQTT broker at {}:{}", broker_addr, MQTT_PORT);
+            display_manager::update_display_content("MQTT: Connecting...", 1, 0);
+            
+            match socket.open(broker_addr, MQTT_PORT) {
+                Ok(_) => {}
+                Err(e) => {
+                    println!("Failed to open socket: {:?}, retrying...", e);
+                    Timer::after_secs(3).await;
+                    continue 'mqtt_loop;
+                }
+            }
+            
+            let connect_packet = build_connect_packet(MQTT_CLIENT_ID, MQTT_USERNAME, MQTT_PASSWORD);
+            if socket.write_all(&connect_packet).is_err() {
+                println!("Failed to send CONNECT, retrying...");
+                Timer::after_secs(3).await;
+                continue 'mqtt_loop;
+            }
+            let _ = socket.flush();
+            
+            let mut resp_buf = [0u8; 256];
+            let n = match socket.read(&mut resp_buf) {
+                Ok(n) => n,
+                Err(e) => {
+                    println!("Failed to read CONNACK: {:?}, retrying...", e);
+                    Timer::after_secs(3).await;
+                    continue 'mqtt_loop;
+                }
+            };
+            
+            match parse_connack(&resp_buf[..n]) {
+                Ok(true) => {
+                    println!("MQTT connection accepted");
+                    display_manager::update_display_content("MQTT: Connected!", 1, 0);
+                }
+                Ok(false) => {
+                    println!("MQTT connection rejected, retrying...");
+                    Timer::after_secs(5).await;
+                    continue 'mqtt_loop;
+                }
+                Err(e) => {
+                    println!("CONNACK parse error: {:?}, retrying...", e);
+                    Timer::after_secs(3).await;
+                    continue 'mqtt_loop;
+                }
+            }
+            
+            let subscribe_packet = build_subscribe_packet(MQTT_TOPIC, 1);
+            if socket.write_all(&subscribe_packet).is_err() {
+                println!("Failed to send SUBSCRIBE, retrying...");
+                Timer::after_secs(3).await;
+                continue 'mqtt_loop;
+            }
+            let _ = socket.flush();
+            
+            let n = match socket.read(&mut resp_buf) {
+                Ok(n) => n,
+                Err(e) => {
+                    println!("Failed to read SUBACK: {:?}, retrying...", e);
+                    Timer::after_secs(3).await;
+                    continue 'mqtt_loop;
+                }
+            };
+            
+            match parse_suback(&resp_buf[..n]) {
+                Ok(true) => {
+                    println!("Subscribed to topic: {}", MQTT_TOPIC);
+                    display_manager::update_display_content("MQTT: Subscribed!", 1, 0);
+                }
+                Ok(false) => {
+                    println!("Subscribe failed, retrying...");
+                    Timer::after_secs(3).await;
+                    continue 'mqtt_loop;
+                }
+                Err(e) => {
+                    println!("SUBACK parse error: {:?}, retrying...", e);
+                    Timer::after_secs(3).await;
+                    continue 'mqtt_loop;
+                }
+            }
+            
+            let mut recv_buf = [0u8; 2048];
+            let mut ping_counter = 0u32;
+            
+            println!("Entering MQTT message loop...");
+            
+            'message_loop: loop {
+                if let Ok(false) = wifi_controller.is_connected() {
+                    println!("WiFi disconnected, reconnecting...");
+                    break 'message_loop;
+                }
+                
+                socket.work();
+                
+                match socket.read(&mut recv_buf) {
+                    Ok(0) => {
+                        println!("Connection closed by broker");
+                        break 'message_loop;
+                    }
+                    Ok(n) => {
+                        if recv_buf[0] == 0x30 || recv_buf[0] == 0x32 || recv_buf[0] == 0x34 {
+                            match parse_publish(&recv_buf[..n]) {
+                                Ok((topic, payload)) => {
+                                    println!("MQTT PUBLISH - Topic: '{}', Payload: {:?}", topic, payload);
+                                    let cmd = LedCommand::from_json(payload);
+                                    println!("Parsed command: {:?}", cmd);
+                                    set_led_command(cmd);
+                                }
+                                Err(e) => {
+                                    println!("Failed to parse PUBLISH: {:?}", e);
+                                }
+                            }
+                        } else if recv_buf[0] == 0xD0 {
+                            println!("PINGRESP received");
+                        }
+                    }
+                    Err(e) => {
+                        println!("Socket read error: {:?}, reconnecting...", e);
+                        break 'message_loop;
+                    }
+                }
+                
+                ping_counter += 1;
+                if ping_counter >= 3000 {
+                    let ping = build_pingreq_packet();
+                    if socket.write_all(&ping).is_err() {
+                        println!("Failed to send PINGREQ, reconnecting...");
+                        break 'message_loop;
+                    }
+                    let _ = socket.flush();
+                    ping_counter = 0;
+                    println!("PINGREQ sent");
+                }
+                
+                Timer::after(Duration::from_millis(10)).await;
+            }
+            
+            socket.disconnect();
+            socket.close();
+            println!("Socket closed, waiting 3 seconds before reconnect...");
+            Timer::after_secs(3).await;
+        }
     }
 }
