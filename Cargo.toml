@@ -41,6 +41,7 @@ esp-radio = { version = "0.17.0", default-features = false, features = [
   "ble",
   "coex",
   "esp-alloc",
+  "esp-now",
   "esp32s3",
   "smoltcp",
   "unstable",

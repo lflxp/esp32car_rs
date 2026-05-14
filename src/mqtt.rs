@@ -1,5 +1,6 @@
 use core::str;
 use embassy_sync::signal::Signal;
+use embassy_sync::channel::Channel;
 use embassy_time::{Duration, Timer};
 use esp_hal::gpio::Output;
 use esp_hal::rng::Rng;
@@ -12,8 +13,10 @@ use smoltcp::wire::DhcpOption;
 use core::net::Ipv4Addr;
 use embedded_io::{Read, Write};
 use esp_radio::wifi::{ClientConfig, ModeConfig};
+use esp_radio::esp_now::{BROADCAST_ADDRESS, PeerInfo};
 
 use crate::display_manager;
+use crate::esp_now;
 extern crate alloc;
 use alloc::format;
 
@@ -70,31 +73,46 @@ impl LedCommand {
 
 #[embassy_executor::task]
 pub async fn mqtt_led_control_task(mut led: Output<'static>) {
-    println!("MQTT LED control task started");
+    println!("MQTT + ESP-NOW LED control task started");
     
     loop {
-        match LED_COMMAND.try_take() {
-            Some(cmd) => {
-                match cmd {
-                    LedCommand::On => {
-                        led.set_high();
-                        println!("LED turned ON via MQTT");
-                        display_manager::update_display_content("MQTT LED: ON", 0, 0);
-                    }
-                    LedCommand::Off => {
-                        led.set_low();
-                        println!("LED turned OFF via MQTT");
-                        display_manager::update_display_content("MQTT LED: OFF", 0, 0);
-                    }
-                    LedCommand::Unknown => {
-                        println!("Unknown LED command received");
-                    }
+        if let Some(cmd) = LED_COMMAND.try_take() {
+            match cmd {
+                LedCommand::On => {
+                    led.set_low();
+                    println!("LED turned ON via MQTT");
+                    display_manager::update_display_content("LED: ON (MQTT)", 0, 0);
+                }
+                LedCommand::Off => {
+                    led.set_high();
+                    println!("LED turned OFF via MQTT");
+                    display_manager::update_display_content("LED: OFF (MQTT)", 0, 0);
+                }
+                LedCommand::Unknown => {
+                    println!("Unknown MQTT LED command");
                 }
             }
-            None => {}
         }
         
-        Timer::after(Duration::from_millis(100)).await;
+        if let Some(cmd) = esp_now::ESP_NOW_LED_COMMAND.try_take() {
+            match cmd {
+                esp_now::LedCommand::On => {
+                    led.set_low();
+                    println!("LED turned ON via ESP-NOW");
+                    display_manager::update_display_content("LED: ON (ESP-NOW)", 0, 0);
+                }
+                esp_now::LedCommand::Off => {
+                    led.set_high();
+                    println!("LED turned OFF via ESP-NOW");
+                    display_manager::update_display_content("LED: OFF (ESP-NOW)", 0, 0);
+                }
+                esp_now::LedCommand::Unknown => {
+                    println!("Unknown ESP-NOW LED command");
+                }
+            }
+        }
+        
+        Timer::after(Duration::from_millis(50)).await;
     }
 }
 
@@ -296,8 +314,9 @@ pub async fn wifi_mqtt_task(
 ) {
     println!("Starting WiFi + MQTT task...");
     
+    static RADIO_INIT: static_cell::StaticCell<esp_radio::Controller<'static>> = static_cell::StaticCell::new();
     let radio_init = match esp_radio::init() {
-        Ok(r) => r,
+        Ok(r) => RADIO_INIT.init(r),
         Err(e) => {
             println!("Failed to initialize radio: {:?}, will retry...", e);
             loop {
@@ -306,7 +325,7 @@ pub async fn wifi_mqtt_task(
         }
     };
     
-    let (mut wifi_controller, interfaces) = match esp_radio::wifi::new(&radio_init, wifi_peripheral, Default::default()) {
+    let (mut wifi_controller, interfaces) = match esp_radio::wifi::new(radio_init, wifi_peripheral, Default::default()) {
         Ok(result) => result,
         Err(e) => {
             println!("Failed to initialize WiFi: {:?}, will retry...", e);
@@ -331,6 +350,21 @@ pub async fn wifi_mqtt_task(
     let rng = Rng::new();
     let now = || Instant::now().duration_since_epoch().as_millis();
     let stack = Stack::new(iface, device, socket_set, now, rng.random());
+    
+    let esp_now_instance = interfaces.esp_now;
+    esp_now_instance.set_channel(1).ok();
+    println!("ESP-NOW initialized on channel 1");
+    
+    let (esp_now_manager, esp_now_sender, esp_now_receiver) = esp_now_instance.split();
+    
+    static ESP_NOW_MANAGER: static_cell::StaticCell<esp_radio::esp_now::EspNowManager<'static>> = static_cell::StaticCell::new();
+    let esp_now_manager_ref = ESP_NOW_MANAGER.init(esp_now_manager);
+    
+    static ESP_NOW_SENDER: static_cell::StaticCell<embassy_sync::mutex::Mutex<embassy_sync::blocking_mutex::raw::NoopRawMutex, esp_radio::esp_now::EspNowSender<'static>>> = static_cell::StaticCell::new();
+    let esp_now_sender_ref = ESP_NOW_SENDER.init(embassy_sync::mutex::Mutex::new(esp_now_sender));
+    
+    static ESP_NOW_RECEIVER: static_cell::StaticCell<esp_radio::esp_now::EspNowReceiver<'static>> = static_cell::StaticCell::new();
+    let esp_now_receiver_ref = ESP_NOW_RECEIVER.init(esp_now_receiver);
     
     let _ = wifi_controller.set_power_saving(esp_radio::wifi::PowerSaveMode::None);
     
@@ -538,7 +572,7 @@ pub async fn wifi_mqtt_task(
             let mut recv_buf = [0u8; 2048];
             let mut ping_counter = 0u32;
             
-            println!("Entering MQTT message loop...");
+            println!("Entering MQTT + ESP-NOW message loop...");
             
             'message_loop: loop {
                 if let Ok(false) = wifi_controller.is_connected() {
@@ -576,6 +610,26 @@ pub async fn wifi_mqtt_task(
                     }
                 }
                 
+                if let Some(received) = esp_now_receiver_ref.receive() {
+                    let data = received.data();
+                    println!("ESP-NOW Received from {:?}: {:?}", received.info.src_address, data);
+                    
+                    esp_now::process_esp_now_message(data);
+                    
+                    if received.info.dst_address == BROADCAST_ADDRESS {
+                        if !esp_now_manager_ref.peer_exists(&received.info.src_address) {
+                            let _ = esp_now_manager_ref.add_peer(PeerInfo {
+                                interface: esp_radio::esp_now::EspNowWifiInterface::Sta,
+                                peer_address: received.info.src_address,
+                                lmk: None,
+                                channel: None,
+                                encrypt: false,
+                            });
+                            println!("Added ESP-NOW peer: {:?}", received.info.src_address);
+                        }
+                    }
+                }
+                
                 ping_counter += 1;
                 if ping_counter >= 3000 {
                     let ping = build_pingreq_packet();
@@ -595,6 +649,92 @@ pub async fn wifi_mqtt_task(
             socket.close();
             println!("Socket closed, waiting 3 seconds before reconnect...");
             Timer::after_secs(3).await;
+        }
+    }
+}
+
+#[embassy_executor::task]
+pub async fn esp_now_only_task(
+    wifi_peripheral: esp_hal::peripherals::WIFI<'static>,
+) {
+    println!("Starting ESP-NOW only task...");
+    
+    static RADIO_INIT: static_cell::StaticCell<esp_radio::Controller<'static>> = static_cell::StaticCell::new();
+    let radio_init = match esp_radio::init() {
+        Ok(r) => RADIO_INIT.init(r),
+        Err(e) => {
+            println!("Failed to initialize radio: {:?}, will retry...", e);
+            loop {
+                Timer::after_secs(5).await;
+            }
+        }
+    };
+    
+    let (mut wifi_controller, interfaces) = match esp_radio::wifi::new(radio_init, wifi_peripheral, Default::default()) {
+        Ok(result) => result,
+        Err(e) => {
+            println!("Failed to initialize WiFi: {:?}, will retry...", e);
+            loop {
+                Timer::after_secs(5).await;
+            }
+        }
+    };
+    
+    println!("Setting WiFi to Station mode for ESP-NOW...");
+    let client_config = esp_radio::wifi::ModeConfig::Client(esp_radio::wifi::ClientConfig::default());
+    if wifi_controller.set_config(&client_config).is_err() {
+        println!("Failed to set WiFi config");
+    }
+    
+    println!("Starting WiFi controller for ESP-NOW...");
+    match wifi_controller.start() {
+        Ok(_) => println!("WiFi controller started successfully"),
+        Err(e) => {
+            println!("Failed to start WiFi controller: {:?}", e);
+            loop {
+                Timer::after_secs(5).await;
+            }
+        }
+    }
+    
+    let esp_now_instance = interfaces.esp_now;
+    
+    println!("ESP-NOW device initialized");
+    
+    esp_now_instance.set_channel(1).ok();
+    println!("ESP-NOW initialized on channel 1");
+    
+    let (esp_now_manager, _esp_now_sender, mut esp_now_receiver) = esp_now_instance.split();
+    
+    static ESP_NOW_MANAGER: static_cell::StaticCell<esp_radio::esp_now::EspNowManager<'static>> = static_cell::StaticCell::new();
+    let esp_now_manager_ref = ESP_NOW_MANAGER.init(esp_now_manager);
+    
+    println!("ESP-NOW receiver started, waiting for messages...");
+    println!("Make sure sender is on channel 1!");
+    
+    loop {
+        let received = esp_now_receiver.receive_async().await;
+        let data = received.data();
+        
+        println!("=== ESP-NOW MESSAGE RECEIVED ===");
+        println!("  From MAC: {:02X?}", received.info.src_address);
+        println!("  To MAC: {:02X?}", received.info.dst_address);
+        println!("  Data len: {} bytes", data.len());
+        println!("  Raw data: {:02X?}", data);
+        
+        esp_now::process_esp_now_message(data);
+        
+        if received.info.dst_address == BROADCAST_ADDRESS {
+            if !esp_now_manager_ref.peer_exists(&received.info.src_address) {
+                let _ = esp_now_manager_ref.add_peer(PeerInfo {
+                    interface: esp_radio::esp_now::EspNowWifiInterface::Sta,
+                    peer_address: received.info.src_address,
+                    lmk: None,
+                    channel: None,
+                    encrypt: false,
+                });
+                println!("Added ESP-NOW peer: {:02X?}", received.info.src_address);
+            }
         }
     }
 }

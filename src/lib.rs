@@ -5,3 +5,4 @@ pub mod wifi;
 pub mod haldemo;
 pub mod mqtt;
 pub mod ble;
+pub mod esp_now;

@@ -7,7 +7,7 @@
 )]
 #![deny(clippy::large_stack_frames)]
 
-use rustdemo1::{display_manager, wifi, haldemo};
+use rustdemo1::{display_manager, wifi, haldemo, esp_now};
 use embassy_executor::Spawner;
 use embassy_time::{Duration, Timer};
 use esp_hal::clock::CpuClock;
@@ -105,34 +105,54 @@ async fn main(spawner: Spawner) -> ! {
 
     println!("Start busy loop on main");
 
-    let mqtt_led = Output::new(gpio4, Level::Low, OutputConfig::default());
-    spawner.spawn(rustdemo1::mqtt::mqtt_led_control_task(mqtt_led)).unwrap();
-    println!("MQTT LED control task spawned on GPIO4");
+    let esp_now_led = Output::new(gpio4, Level::Low, OutputConfig::default());
+    spawner.spawn(rustdemo1::esp_now::esp_now_led_control_task(esp_now_led)).unwrap();
+    println!("ESP-NOW LED control task spawned on GPIO4");
     
-    spawner.spawn(rustdemo1::mqtt::wifi_mqtt_task(SSID, PASSWORD, wifi_peripheral)).unwrap();
-    println!("WiFi + MQTT task spawned");
+    spawner.spawn(rustdemo1::mqtt::esp_now_only_task(wifi_peripheral)).unwrap();
+    println!("ESP-NOW only task spawned");
+
+    let ledc = Ledc::new(ledc_peripheral);
+    let breath_gpio = Output::new(gpio9, Level::Low, OutputConfig::default());
+    let servo_gpio = Output::new(gpio17, Level::Low, OutputConfig::default());
+    spawner.spawn(rustdemo1::esp_now::esp_now_ledc_combined_task(ledc, breath_gpio, servo_gpio)).unwrap();
+    println!("ESP-NOW LEDC combined task spawned (Breath GPIO9 + Servo GPIO17)");
+
+    let rgb_gpio = Output::new(gpio48, Level::Low, OutputConfig::default());
+    spawner.spawn(rustdemo1::esp_now::esp_now_rgb_control_task(rmt_peripheral, rgb_gpio)).unwrap();
+    println!("ESP-NOW RGB LED control task spawned on GPIO48");
+
+    // MQTT 相关代码（已注释，保留供后续使用）
+    // let mqtt_led = Output::new(gpio4, Level::Low, OutputConfig::default());
+    // spawner.spawn(rustdemo1::mqtt::mqtt_led_control_task(mqtt_led)).unwrap();
+    // println!("MQTT + ESP-NOW LED control task spawned on GPIO4");
+    // 
+    // spawner.spawn(rustdemo1::mqtt::wifi_mqtt_task(SSID, PASSWORD, wifi_peripheral)).unwrap();
+    // println!("WiFi + MQTT + ESP-NOW task spawned");
 
     // 初始化普通 LED (GPIO 17)
     // let led = Output::new(gpio4, Level::Low, OutputConfig::default());
     // spawner.spawn(haldemo::control_led(led)).unwrap();
     
-    // 初始化硬件 LEDC 用于呼吸灯效果 (GPIO 18) 和舵机控制 (GPIO 16)
-    let ledc = Ledc::new(ledc_peripheral);
-    let breath_led = Output::new(gpio9, Level::Low, OutputConfig::default());
-    let servo_gpio = Output::new(gpio17, Level::Low, OutputConfig::default());
-    spawner.spawn(haldemo::led_breath_task(ledc, breath_led, servo_gpio)).unwrap();
+    // 原呼吸灯任务已由 ESP-NOW LEDC 合并任务替代
+    // let ledc = Ledc::new(ledc_peripheral);
+    // let breath_led = Output::new(gpio9, Level::Low, OutputConfig::default());
+    // let servo_gpio = Output::new(gpio17, Level::Low, OutputConfig::default());
+    // spawner.spawn(haldemo::led_breath_task(ledc, breath_led, servo_gpio)).unwrap();
     
-    spawner.spawn(haldemo::run()).unwrap();
+    // spawner.spawn(haldemo::run()).unwrap();
 
-    // 初始化 RGB LED (GPIO 48)
-    let rgb_led_pin = Output::new(gpio48, Level::Low, OutputConfig::default());
+    // 初始化 RGB LED (GPIO 48) - 已由 ESP-NOW RGB 控制任务替代
+    // let rgb_led_pin = Output::new(gpio48, Level::Low, OutputConfig::default());
     // spawner.spawn(haldemo::rgb_led(rmt_peripheral, rgb_led_pin)).unwrap();
 
-    // 初始化按键（GPIO40，上拉输入模式）
+    // 初始化按键（GPIO40，上拉输入模式）- RMT 已用于 ESP-NOW RGB 控制
     let up = Input::new(gpio40, InputConfig::default().with_pull(Pull::Up));
     let zero = Input::new(gpio0, InputConfig::default().with_pull(Pull::Up));
     let down = Input::new(gpio39, InputConfig::default().with_pull(Pull::Up));
-    spawner.spawn(haldemo::control_btn(up, zero, down,rmt_peripheral, rgb_led_pin)).unwrap();
+    // 按键任务暂时禁用，因为 RMT 已用于 ESP-NOW RGB 控制
+    // spawner.spawn(haldemo::control_btn(up, zero, down, rmt_peripheral, rgb_led_pin)).unwrap();
+    let _ = (up, zero, down);
 
     loop {
         println!("Hello World!");
