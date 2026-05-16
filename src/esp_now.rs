@@ -29,6 +29,7 @@ pub const MSG_TYPE_LED_CONTROL: u8 = 0x01;
 pub const MSG_TYPE_SERVO_CONTROL: u8 = 0x02;
 pub const MSG_TYPE_RGB_CONTROL: u8 = 0x03;
 pub const MSG_TYPE_BREATH_CONTROL: u8 = 0x04;
+pub const MSG_TYPE_MOTOR_CONTROL: u8 = 0x05;
 
 pub const DEVICE_TYPE_LED: u8 = 0x01;
 pub const DEVICE_TYPE_SERVO: u8 = 0x02;
@@ -174,6 +175,9 @@ pub fn process_esp_now_message(data: &[u8]) {
                 let cmd = BreathCommand::from_action(msg.action);
                 println!("Breath LED control command: brightness={}%", cmd.to_percent());
                 ESP_NOW_BREATH_COMMAND.signal(cmd);
+            }
+            MSG_TYPE_MOTOR_CONTROL => {
+                crate::tb6612::process_motor_message(msg.action);
             }
             _ => {
                 println!("Unknown message type: 0x{:02X}", msg.msg_type);

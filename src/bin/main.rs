@@ -70,6 +70,17 @@ async fn main(spawner: Spawner) -> ! {
     let ledc_peripheral = peripherals.LEDC;
     let rmt_peripheral = peripherals.RMT;
     let bt_peripheral = peripherals.BT;
+    // lcd
+    let gpio18 = peripherals.GPIO18;
+    let gpio23 = peripherals.GPIO21;
+    // TB6612 电机驱动引脚
+    let gpio5 = peripherals.GPIO5;
+    let gpio6 = peripherals.GPIO6;
+    let gpio7 = peripherals.GPIO7;
+    let gpio8 = peripherals.GPIO8;
+    let gpio10 = peripherals.GPIO10;
+    let gpio11 = peripherals.GPIO11;
+    let gpio12 = peripherals.GPIO12;
 
     let timg0 = TimerGroup::new(timg0_peripheral);
     esp_rtos::start(timg0.timer0);
@@ -82,8 +93,8 @@ async fn main(spawner: Spawner) -> ! {
     // 另一个更稳妥的做法是把 I2C 初始化放到 main，用正确的 pin（peripherals.GPIO41/GPIO42）创建 I2c，然后把 I2c 对象传给显示任务，这样更清晰也更可靠。
     let i2c: I2c<'_, esp_hal::Async> = I2c::new(i2c0, Config::default())
         .expect("Failed to initialize I2C")
-        .with_sda(gpio41)
-        .with_scl(gpio42)
+        .with_sda(gpio46)
+        .with_scl(gpio20)
         .into_async();
     
     // 0.96寸 OLED 使用 GPIO47(SDA) 和 GPIO21(SCL)
@@ -121,6 +132,29 @@ async fn main(spawner: Spawner) -> ! {
     let rgb_gpio = Output::new(gpio48, Level::Low, OutputConfig::default());
     spawner.spawn(rustdemo1::esp_now::esp_now_rgb_control_task(rmt_peripheral, rgb_gpio)).unwrap();
     println!("ESP-NOW RGB LED control task spawned on GPIO48");
+
+    // TB6612 电机驱动初始化
+    // GPIO5 -> AIN1 (电机A方向控制1)
+    // GPIO6 -> AIN2 (电机A方向控制2)
+    // GPIO7 -> PWMA (电机A PWM速度控制)
+    // GPIO8 -> BIN1 (电机B方向控制1)
+    // GPIO10 -> BIN2 (电机B方向控制2)
+    // GPIO11 -> PWMB (电机B PWM速度控制)
+    // GPIO12 -> STBY (待机控制，可选)
+    let motor_ain1 = Output::new(gpio5, Level::Low, OutputConfig::default());
+    let motor_ain2 = Output::new(gpio6, Level::Low, OutputConfig::default());
+    let motor_pwma = Output::new(gpio7, Level::Low, OutputConfig::default());
+    let motor_bin1 = Output::new(gpio8, Level::Low, OutputConfig::default());
+    let motor_bin2 = Output::new(gpio10, Level::Low, OutputConfig::default());
+    let motor_pwmb = Output::new(gpio11, Level::Low, OutputConfig::default());
+    let motor_stby = Some(Output::new(gpio12, Level::Low, OutputConfig::default()));
+    
+    spawner.spawn(rustdemo1::tb6612::tb6612_motor_control_task(
+        motor_ain1, motor_ain2, motor_pwma,
+        motor_bin1, motor_bin2, motor_pwmb,
+        motor_stby
+    )).unwrap();
+    println!("TB6612 Motor control task spawned (GPIO5-12)");
 
     // MQTT 相关代码（已注释，保留供后续使用）
     // let mqtt_led = Output::new(gpio4, Level::Low, OutputConfig::default());
