@@ -1,15 +1,11 @@
-[target.xtensa-esp32s3-none-elf]
-runner = "espflash flash --monitor --chip esp32s3 --log-format defmt"
+[target.riscv32imc-unknown-none-elf]
+runner = "espflash flash --monitor"
 
 [env]
-DEFMT_LOG="info"
+ESP_LOG = "info"
 
 [build]
-rustflags = [
-  "-C", "link-arg=-nostartfiles",
-]
+target = "riscv32imc-unknown-none-elf"
 
-target = "xtensa-esp32s3-none-elf"
-
-[unstable]
-build-std = ["alloc", "core"]
+[target.'cfg(target_arch = "riscv32")']
+rustflags = ["-C", "link-arg=-Tlinkall.x"]

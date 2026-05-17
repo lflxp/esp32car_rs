@@ -3,8 +3,6 @@ use embassy_time::{Duration, Timer};
 use esp_hal::gpio::Output;
 use esp_println::println;
 
-use crate::display_manager;
-
 extern crate alloc;
 
 pub static ESP_NOW_MOTOR_COMMAND: Signal<embassy_sync::blocking_mutex::raw::CriticalSectionRawMutex, MotorCommand> = Signal::new();
@@ -86,31 +84,23 @@ pub async fn tb6612_motor_control_task(
     
     pwma.set_high();
     pwmb.set_high();
-    println!("Motor PWM pins set to high (full speed without LEDC)");
-    
-    let mut left_speed: i8 = 0;
-    let mut right_speed: i8 = 0;
-    let mut left_direction = MotorDirection::Stop;
-    let mut right_direction = MotorDirection::Stop;
+    println!("Motor PWM pins set to high (full speed)");
     
     loop {
         if let Some(cmd) = ESP_NOW_MOTOR_COMMAND.try_take() {
             println!("Motor command: left={}, right={}", cmd.left_speed, cmd.right_speed);
             
-            left_speed = cmd.left_speed;
-            right_speed = cmd.right_speed;
-            
-            left_direction = if left_speed > 0 {
+            let left_direction = if cmd.left_speed > 0 {
                 MotorDirection::Forward
-            } else if left_speed < 0 {
+            } else if cmd.left_speed < 0 {
                 MotorDirection::Backward
             } else {
                 MotorDirection::Stop
             };
             
-            right_direction = if right_speed > 0 {
+            let right_direction = if cmd.right_speed > 0 {
                 MotorDirection::Forward
-            } else if right_speed < 0 {
+            } else if cmd.right_speed < 0 {
                 MotorDirection::Backward
             } else {
                 MotorDirection::Stop
@@ -119,23 +109,7 @@ pub async fn tb6612_motor_control_task(
             set_motor_direction(&mut ain1, &mut ain2, left_direction);
             set_motor_direction(&mut bin1, &mut bin2, right_direction);
             
-            let left_dir = match left_direction {
-                MotorDirection::Forward => "F",
-                MotorDirection::Backward => "B",
-                MotorDirection::Stop => "S",
-                MotorDirection::Brake => "X",
-            };
-            let right_dir = match right_direction {
-                MotorDirection::Forward => "F",
-                MotorDirection::Backward => "B",
-                MotorDirection::Stop => "S",
-                MotorDirection::Brake => "X",
-            };
-            
-            display_manager::update_display_content(
-                &alloc::format!("M:L{}{} R{}{}", left_dir, left_speed.abs(), right_dir, right_speed.abs()),
-                1, 0
-            );
+            println!("Motor: L={:?} R={:?}", left_direction, right_direction);
         }
         
         Timer::after(Duration::from_millis(50)).await;

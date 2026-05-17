@@ -9,90 +9,52 @@ name = "rustdemo1"
 path = "./src/bin/main.rs"
 
 [dependencies]
-esp-hal = { version = "1.0.0", features = ["defmt", "esp32s3", "unstable"] }
+esp-hal = { version = "1.0.0", features = ["defmt", "esp32c3", "unstable"] }
 
 esp-rtos = { version = "0.2.0", features = [
   "embassy",
   "esp-alloc",
   "esp-radio",
-  "esp32s3",
+  "esp32c3",
 ] }
 
-esp-bootloader-esp-idf = { version = "0.4.0", features = ["defmt", "esp32s3"] }
-
+esp-bootloader-esp-idf = { version = "0.4.0", features = ["defmt", "esp32c3"] }
 
 embedded-io = "0.6.1"
 embedded-io-async = "0.6.1"
 esp-alloc = { version = "0.9.0", features = ["defmt"] }
 esp-backtrace = { version = "0.18.1", features = [
-  "esp32s3",
+  "esp32c3",
   "panic-handler",
   "println",
 ] }
-esp-println = { version = "0.16.1", features = ["defmt-espflash", "esp32s3"] }
-# for more networking protocol support see https://crates.io/crates/edge-net
-bleps = { git = "https://github.com/bjoernQ/bleps", package = "bleps", rev = "a5148d8ae679e021b78f53fd33afb8bb35d0b62e", features = [
-  "async",
-  "macros",
-] }
+esp-println = { version = "0.16.1", features = ["defmt-espflash", "esp32c3"] }
+
 embassy-executor = { version = "0.9.1", features = ["defmt"] }
 embassy-time = { version = "0.5.0", features = ["defmt"] }
 esp-radio = { version = "0.17.0", default-features = false, features = [
-  "ble",
-  "coex",
   "esp-alloc",
   "esp-now",
-  "esp32s3",
-  "smoltcp",
+  "esp32c3",
   "unstable",
   "wifi",
-] }
-smoltcp = { version = "0.12.0", default-features = false, features = [
-  "log",
-  "medium-ethernet",
-  "multicast",
-  "proto-dhcpv4",
-  "proto-dns",
-  "proto-ipv4",
-  "socket-dns",
-  "socket-icmp",
-  "socket-raw",
-  "socket-tcp",
-  "socket-udp",
 ] }
 
 critical-section = "1.2.0"
 static_cell      = "2.1.1"
 
-# SSD1306 OLED display driver
 ssd1306 = "0.10.0"
 display-interface = "0.5"
-# Graphics utilities
 embedded-graphics = "0.8.1"
-# Embedded HAL for I2C trait
 embedded-hal = "1.0"
-# Rate and frequency utilities
-fugit = "0.3"
-smart-leds = "0.4.0"
-esp-hal-smartled = "0.17.0"
-blocking-network-stack = { git = "https://gitee.com/lflxp/blocking-network-stack.git", rev = "b3ecefc222d8806edd221f266999ca339c52d34e" }
 
-trouble-host = { version = "0.5.0", features = [
-    "default-packet-pool-mtu-255",
-    "derive",
-    "scan",
-] }
-embassy-futures = "0.1.2"
 embassy-sync = "0.7.2"
-heapless = "0.8.0"
 
 [profile.dev]
-# Rust debug is too slow.
-# For debug builds always builds with some optimization
 opt-level = "s"
 
 [profile.release]
-codegen-units    = 1     # LLVM can perform better optimizations using a single thread
+codegen-units    = 1
 debug            = 2
 debug-assertions = false
 incremental      = false
