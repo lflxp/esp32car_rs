@@ -10,18 +10,28 @@ use esp_hal::timer::timg::TimerGroup;
 use esp_hal::gpio::{Level, Output, OutputConfig};
 use esp_hal::i2c::master::{Config, I2c};
 use esp_hal::interrupt::software::SoftwareInterruptControl;
+use esp_radio::Controller;
 
 use esp_println::println;
 use {esp_backtrace as _, esp_println as _};
 
 esp_bootloader_esp_idf::esp_app_desc!();
 
+macro_rules! mk_static {
+    ($t:ty,$val:expr) => {{
+        static STATIC_CELL: static_cell::StaticCell<$t> = static_cell::StaticCell::new();
+        #[deny(unused_attributes)]
+        let x = STATIC_CELL.uninit().write(($val));
+        x
+    }};
+}
+
 #[esp_rtos::main]
 async fn main(spawner: Spawner) -> ! {
     let config = esp_hal::Config::default().with_cpu_clock(CpuClock::max());
     let peripherals = esp_hal::init(config);
 
-    esp_alloc::heap_allocator!(size: 32 * 1024);
+    esp_alloc::heap_allocator!(size: 72 * 1024);
 
     let timg0 = TimerGroup::new(peripherals.TIMG0);
     let sw_int = SoftwareInterruptControl::new(peripherals.SW_INTERRUPT);
@@ -42,7 +52,10 @@ async fn main(spawner: Spawner) -> ! {
     // Start display task
     spawner.spawn(display_task(i2c)).unwrap();
 
-    // TB6612 Motor Driver
+    // ============================================
+    // TB6612 Motor Driver (已注释，保留供后续使用)
+    // ============================================
+    // TB6612 需要 7 个引脚: AIN1, AIN2, PWMA, BIN1, BIN2, PWMB, STBY
     // GPIO0 -> AIN1 (Motor A direction 1)
     // GPIO1 -> AIN2 (Motor A direction 2)
     // GPIO2 -> PWMA (Motor A PWM)
@@ -50,57 +63,72 @@ async fn main(spawner: Spawner) -> ! {
     // GPIO4 -> BIN2 (Motor B direction 2)
     // GPIO5 -> PWMB (Motor B PWM)
     // GPIO6 -> STBY (Standby control)
-    let motor_ain1 = Output::new(peripherals.GPIO0, Level::Low, OutputConfig::default());
-    let motor_ain2 = Output::new(peripherals.GPIO1, Level::Low, OutputConfig::default());
-    let motor_pwma = Output::new(peripherals.GPIO2, Level::Low, OutputConfig::default());
-    let motor_bin1 = Output::new(peripherals.GPIO3, Level::Low, OutputConfig::default());
-    let motor_bin2 = Output::new(peripherals.GPIO4, Level::Low, OutputConfig::default());
-    let motor_pwmb = Output::new(peripherals.GPIO5, Level::Low, OutputConfig::default());
-    let motor_stby = Some(Output::new(peripherals.GPIO6, Level::Low, OutputConfig::default()));
+    // let motor_ain1 = Output::new(peripherals.GPIO0, Level::Low, OutputConfig::default());
+    // let motor_ain2 = Output::new(peripherals.GPIO1, Level::Low, OutputConfig::default());
+    // let motor_pwma = Output::new(peripherals.GPIO2, Level::Low, OutputConfig::default());
+    // let motor_bin1 = Output::new(peripherals.GPIO3, Level::Low, OutputConfig::default());
+    // let motor_bin2 = Output::new(peripherals.GPIO4, Level::Low, OutputConfig::default());
+    // let motor_pwmb = Output::new(peripherals.GPIO5, Level::Low, OutputConfig::default());
+    // let motor_stby = Some(Output::new(peripherals.GPIO6, Level::Low, OutputConfig::default()));
+    // spawner.spawn(rustdemo1::tb6612::tb6612_motor_control_task(
+    //     motor_ain1, motor_ain2, motor_pwma,
+    //     motor_bin1, motor_bin2, motor_pwmb,
+    //     motor_stby
+    // )).unwrap();
+    // println!("TB6612 Motor control task started (GPIO0-6)");
+
+    // ============================================
+    // DRV8833 Motor Driver (当前使用)
+    // ============================================
+    // DRV8833 只需要 5 个引脚: AIN1, AIN2, BIN1, BIN2, nSLEEP
+    // 不需要单独的 PWM 引脚，PWM 信号直接加在 IN1/IN2 上
+    // GPIO0 -> AIN1 (Motor A input 1, 兼容PWM)
+    // GPIO1 -> AIN2 (Motor A input 2, 兼容PWM)
+    // GPIO2 -> BIN1 (Motor B input 1, 兼容PWM)
+    // GPIO3 -> BIN2 (Motor B input 2, 兼容PWM)
+    // GPIO4 -> nSLEEP (Sleep mode, LOW=sleep, HIGH=awake)
+    let drv_ain1 = Output::new(peripherals.GPIO0, Level::Low, OutputConfig::default());
+    let drv_ain2 = Output::new(peripherals.GPIO1, Level::Low, OutputConfig::default());
+    let drv_bin1 = Output::new(peripherals.GPIO2, Level::Low, OutputConfig::default());
+    let drv_bin2 = Output::new(peripherals.GPIO3, Level::Low, OutputConfig::default());
+    let drv_nsleep = Some(Output::new(peripherals.GPIO4, Level::Low, OutputConfig::default()));
     
-    spawner.spawn(rustdemo1::tb6612::tb6612_motor_control_task(
-        motor_ain1, motor_ain2, motor_pwma,
-        motor_bin1, motor_bin2, motor_pwmb,
-        motor_stby
+    spawner.spawn(rustdemo1::drv8833::drv8833_motor_control_task(
+        drv_ain1, drv_ain2,
+        drv_bin1, drv_bin2,
+        drv_nsleep
     )).unwrap();
-    println!("TB6612 Motor control task started (GPIO0-6)");
+    println!("DRV8833 Motor control task started (GPIO0-4)");
 
-    // Demo: Motor control sequence
+    // ============================================
+    // ESP-NOW 远程控制 (当前使用)
+    // ============================================
+    let esp_radio_ctrl = &*mk_static!(Controller<'static>, esp_radio::init().unwrap());
+    let wifi = peripherals.WIFI;
+    let (mut controller, interfaces) = esp_radio::wifi::new(&esp_radio_ctrl, wifi, Default::default()).unwrap();
+    controller.set_mode(esp_radio::wifi::WifiMode::Sta).unwrap();
+    controller.start().unwrap();
+    
+    let esp_now = interfaces.esp_now;
+    esp_now.set_channel(1).unwrap();
+    println!("ESP-NOW initialized on channel 1");
+    
+    let (manager, _sender, receiver) = esp_now.split();
+    let manager = mk_static!(esp_radio::esp_now::EspNowManager<'static>, manager);
+    
+    spawner.spawn(rustdemo1::esp_now::esp_now_receiver_task(manager, receiver)).unwrap();
+    println!("ESP-NOW receiver task started");
+    
+    spawner.spawn(rustdemo1::esp_now::motor_action_handler_task()).unwrap();
+    println!("Motor action handler task started");
+
+    // 显示初始状态
+    rustdemo1::display_manager::update_display_content("ESP-NOW Ready", 0, 0);
+    rustdemo1::display_manager::update_display_content("Waiting cmd...", 1, 0);
+
+    // 主循环 - ESP-NOW 控制电机，无需演示循环
     loop {
-        println!("Motor: Forward");
-        rustdemo1::tb6612::set_motor_command(rustdemo1::tb6612::MotorCommand::new(100, 100));
-        rustdemo1::display_manager::update_display_content("Motor: Forward", 0, 0);
-        Timer::after(Duration::from_millis(2000)).await;
-
-        println!("Motor: Stop");
-        rustdemo1::tb6612::set_motor_command(rustdemo1::tb6612::MotorCommand::new(0, 0));
-        rustdemo1::display_manager::update_display_content("Motor: Stop", 0, 0);
-        Timer::after(Duration::from_millis(1000)).await;
-
-        println!("Motor: Backward");
-        rustdemo1::tb6612::set_motor_command(rustdemo1::tb6612::MotorCommand::new(-100, -100));
-        rustdemo1::display_manager::update_display_content("Motor: Backward", 0, 0);
-        Timer::after(Duration::from_millis(2000)).await;
-
-        println!("Motor: Stop");
-        rustdemo1::tb6612::set_motor_command(rustdemo1::tb6612::MotorCommand::new(0, 0));
-        rustdemo1::display_manager::update_display_content("Motor: Stop", 0, 0);
-        Timer::after(Duration::from_millis(1000)).await;
-
-        println!("Motor: Turn Left");
-        rustdemo1::tb6612::set_motor_command(rustdemo1::tb6612::MotorCommand::new(-80, 80));
-        rustdemo1::display_manager::update_display_content("Motor: Turn Left", 0, 0);
-        Timer::after(Duration::from_millis(1500)).await;
-
-        println!("Motor: Turn Right");
-        rustdemo1::tb6612::set_motor_command(rustdemo1::tb6612::MotorCommand::new(80, -80));
-        rustdemo1::display_manager::update_display_content("Motor: Turn Right", 0, 0);
-        Timer::after(Duration::from_millis(1500)).await;
-
-        println!("Motor: Stop");
-        rustdemo1::tb6612::set_motor_command(rustdemo1::tb6612::MotorCommand::new(0, 0));
-        rustdemo1::display_manager::update_display_content("Motor: Stop", 0, 0);
-        Timer::after(Duration::from_millis(2000)).await;
+        Timer::after(Duration::from_secs(1)).await;
     }
 }
 
