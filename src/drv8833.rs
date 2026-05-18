@@ -1,11 +1,13 @@
 use embassy_sync::signal::Signal;
-use embassy_time::{Duration, Timer};
+use embassy_time::{Duration, Timer, Instant};
 use esp_hal::gpio::Output;
 use esp_println::println;
 
 extern crate alloc;
 
 pub static ESP_NOW_MOTOR_COMMAND: Signal<embassy_sync::blocking_mutex::raw::CriticalSectionRawMutex, MotorCommand> = Signal::new();
+
+const DEFAULT_ACTION_DURATION_MS: u64 = 1000;
 
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct MotorCommand {
@@ -29,6 +31,10 @@ impl MotorCommand {
             0x00 => MotorCommand::new(0, 0),
             _ => MotorCommand::new(0, 0),
         }
+    }
+    
+    pub fn is_stop(&self) -> bool {
+        self.left_speed == 0 && self.right_speed == 0
     }
 }
 
@@ -65,6 +71,16 @@ fn set_motor_direction(
     }
 }
 
+fn stop_motors(
+    ain1: &mut Output<'_>,
+    ain2: &mut Output<'_>,
+    bin1: &mut Output<'_>,
+    bin2: &mut Output<'_>,
+) {
+    set_motor_direction(ain1, ain2, MotorDirection::Coast);
+    set_motor_direction(bin1, bin2, MotorDirection::Coast);
+}
+
 #[embassy_executor::task]
 pub async fn drv8833_motor_control_task(
     mut ain1: Output<'static>,
@@ -74,6 +90,7 @@ pub async fn drv8833_motor_control_task(
     mut nsleep: Option<Output<'static>>,
 ) {
     println!("DRV8833 Motor control task started");
+    println!("Motor action duration: {}ms", DEFAULT_ACTION_DURATION_MS);
     
     if let Some(ref mut nsleep_pin) = nsleep {
         nsleep_pin.set_high();
@@ -82,30 +99,48 @@ pub async fn drv8833_motor_control_task(
     
     println!("DRV8833 Motor ready (no separate PWM pins needed)");
     
+    let mut action_end_time: Option<Instant> = None;
+    
     loop {
         if let Some(cmd) = ESP_NOW_MOTOR_COMMAND.try_take() {
             println!("Motor command: left={}, right={}", cmd.left_speed, cmd.right_speed);
             
-            let left_direction = if cmd.left_speed > 0 {
-                MotorDirection::Forward
-            } else if cmd.left_speed < 0 {
-                MotorDirection::Backward
+            if cmd.is_stop() {
+                stop_motors(&mut ain1, &mut ain2, &mut bin1, &mut bin2);
+                action_end_time = None;
+                println!("Motor: Stopped");
             } else {
-                MotorDirection::Coast
-            };
-            
-            let right_direction = if cmd.right_speed > 0 {
-                MotorDirection::Forward
-            } else if cmd.right_speed < 0 {
-                MotorDirection::Backward
-            } else {
-                MotorDirection::Coast
-            };
-            
-            set_motor_direction(&mut ain1, &mut ain2, left_direction);
-            set_motor_direction(&mut bin1, &mut bin2, right_direction);
-            
-            println!("Motor: L={:?} R={:?}", left_direction, right_direction);
+                let left_direction = if cmd.left_speed > 0 {
+                    MotorDirection::Forward
+                } else if cmd.left_speed < 0 {
+                    MotorDirection::Backward
+                } else {
+                    MotorDirection::Coast
+                };
+                
+                let right_direction = if cmd.right_speed > 0 {
+                    MotorDirection::Forward
+                } else if cmd.right_speed < 0 {
+                    MotorDirection::Backward
+                } else {
+                    MotorDirection::Coast
+                };
+                
+                set_motor_direction(&mut ain1, &mut ain2, left_direction);
+                set_motor_direction(&mut bin1, &mut bin2, right_direction);
+                
+                action_end_time = Some(Instant::now() + Duration::from_millis(DEFAULT_ACTION_DURATION_MS));
+                println!("Motor: L={:?} R={:?} (auto-stop in {}ms)", 
+                         left_direction, right_direction, DEFAULT_ACTION_DURATION_MS);
+            }
+        }
+        
+        if let Some(end_time) = action_end_time {
+            if Instant::now() >= end_time {
+                stop_motors(&mut ain1, &mut ain2, &mut bin1, &mut bin2);
+                action_end_time = None;
+                println!("Motor: Auto-stopped after {}ms", DEFAULT_ACTION_DURATION_MS);
+            }
         }
         
         Timer::after(Duration::from_millis(50)).await;
