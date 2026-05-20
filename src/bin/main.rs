@@ -31,7 +31,7 @@ async fn main(spawner: Spawner) -> ! {
     let config = esp_hal::Config::default().with_cpu_clock(CpuClock::max());
     let peripherals = esp_hal::init(config);
 
-    esp_alloc::heap_allocator!(size: 72 * 1024);
+    esp_alloc::heap_allocator!(size: 80 * 1024);
 
     let timg0 = TimerGroup::new(peripherals.TIMG0);
     let sw_int = SoftwareInterruptControl::new(peripherals.SW_INTERRUPT);
@@ -122,8 +122,22 @@ async fn main(spawner: Spawner) -> ! {
     spawner.spawn(rustdemo1::esp_now::motor_action_handler_task()).unwrap();
     println!("Motor action handler task started");
 
+    // ============================================
+    // BLE 蓝牙控制 (当前使用)
+    // ============================================
+    let bluetooth = peripherals.BT;
+    let ble_connector = esp_radio::ble::controller::BleConnector::new(
+        esp_radio_ctrl, 
+        bluetooth, 
+        esp_radio::ble::Config::default()
+    ).expect("Failed to create BLE connector");
+    println!("BLE connector created");
+    
+    spawner.spawn(rustdemo1::ble::ble_task(ble_connector)).unwrap();
+    println!("BLE task started");
+
     // 显示初始状态
-    rustdemo1::display_manager::update_display_content("ESP-NOW Ready", 0, 0);
+    rustdemo1::display_manager::update_display_content("ESP-NOW + BLE", 0, 0);
     rustdemo1::display_manager::update_display_content("Waiting cmd...", 1, 0);
 
     // 主循环 - ESP-NOW 控制电机，无需演示循环

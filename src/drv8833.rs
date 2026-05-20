@@ -11,12 +11,12 @@ const DEFAULT_ACTION_DURATION_MS: u64 = 1000;
 
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct MotorCommand {
-    pub left_speed: i8,
-    pub right_speed: i8,
+    pub left_speed: i16,
+    pub right_speed: i16,
 }
 
 impl MotorCommand {
-    pub fn new(left_speed: i8, right_speed: i8) -> Self {
+    pub fn new(left_speed: i16, right_speed: i16) -> Self {
         MotorCommand { left_speed, right_speed }
     }
     
@@ -28,6 +28,20 @@ impl MotorCommand {
             0x04 => MotorCommand::new(80, -80),
             0x05 => MotorCommand::new(50, 50),
             0x06 => MotorCommand::new(-50, -50),
+            0x00 => MotorCommand::new(0, 0),
+            _ => MotorCommand::new(0, 0),
+        }
+    }
+    
+    pub fn from_action_with_speed(action: u8, speed: u8) -> Self {
+        let speed_val = speed as i16;
+        match action {
+            0x01 => MotorCommand::new(speed_val, speed_val),
+            0x02 => MotorCommand::new(-speed_val, -speed_val),
+            0x03 => MotorCommand::new(-speed_val, speed_val),
+            0x04 => MotorCommand::new(speed_val, -speed_val),
+            0x05 => MotorCommand::new(speed_val / 2, speed_val / 2),
+            0x06 => MotorCommand::new(-speed_val / 2, -speed_val / 2),
             0x00 => MotorCommand::new(0, 0),
             _ => MotorCommand::new(0, 0),
         }
