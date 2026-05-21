@@ -110,7 +110,7 @@ async fn main(spawner: Spawner) -> ! {
     controller.start().unwrap();
     
     let esp_now = interfaces.esp_now;
-    esp_now.set_channel(1).unwrap();
+    esp_now.set_channel(6).unwrap();
     println!("ESP-NOW initialized on channel 1");
     
     let (manager, _sender, receiver) = esp_now.split();
