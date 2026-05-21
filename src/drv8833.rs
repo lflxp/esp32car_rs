@@ -7,7 +7,7 @@ extern crate alloc;
 
 pub static ESP_NOW_MOTOR_COMMAND: Signal<embassy_sync::blocking_mutex::raw::CriticalSectionRawMutex, MotorCommand> = Signal::new();
 
-const DEFAULT_ACTION_DURATION_MS: u64 = 1000;
+const COMMAND_TIMEOUT_MS: u64 = 300;
 
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct MotorCommand {
@@ -104,16 +104,16 @@ pub async fn drv8833_motor_control_task(
     mut nsleep: Option<Output<'static>>,
 ) {
     println!("DRV8833 Motor control task started");
-    println!("Motor action duration: {}ms", DEFAULT_ACTION_DURATION_MS);
+    println!("Motor heartbeat timeout: {}ms", COMMAND_TIMEOUT_MS);
     
     if let Some(ref mut nsleep_pin) = nsleep {
         nsleep_pin.set_high();
         println!("DRV8833 nSLEEP enabled (chip awake)");
     }
     
-    println!("DRV8833 Motor ready (no separate PWM pins needed)");
+    println!("DRV8833 Motor ready (heartbeat mode)");
     
-    let mut action_end_time: Option<Instant> = None;
+    let mut last_command_time: Option<Instant> = None;
     
     loop {
         if let Some(cmd) = ESP_NOW_MOTOR_COMMAND.try_take() {
@@ -121,7 +121,7 @@ pub async fn drv8833_motor_control_task(
             
             if cmd.is_stop() {
                 stop_motors(&mut ain1, &mut ain2, &mut bin1, &mut bin2);
-                action_end_time = None;
+                last_command_time = None;
                 println!("Motor: Stopped");
             } else {
                 let left_direction = if cmd.left_speed > 0 {
@@ -143,21 +143,21 @@ pub async fn drv8833_motor_control_task(
                 set_motor_direction(&mut ain1, &mut ain2, left_direction);
                 set_motor_direction(&mut bin1, &mut bin2, right_direction);
                 
-                action_end_time = Some(Instant::now() + Duration::from_millis(DEFAULT_ACTION_DURATION_MS));
-                println!("Motor: L={:?} R={:?} (auto-stop in {}ms)", 
-                         left_direction, right_direction, DEFAULT_ACTION_DURATION_MS);
+                last_command_time = Some(Instant::now());
+                println!("Motor: L={:?} R={:?} (heartbeat)", left_direction, right_direction);
             }
         }
         
-        if let Some(end_time) = action_end_time {
-            if Instant::now() >= end_time {
+        if let Some(last_time) = last_command_time {
+            let elapsed = Instant::now().duration_since(last_time);
+            if elapsed > Duration::from_millis(COMMAND_TIMEOUT_MS) {
                 stop_motors(&mut ain1, &mut ain2, &mut bin1, &mut bin2);
-                action_end_time = None;
-                println!("Motor: Auto-stopped after {}ms", DEFAULT_ACTION_DURATION_MS);
+                last_command_time = None;
+                println!("Motor: Timeout stopped (no command for {}ms)", COMMAND_TIMEOUT_MS);
             }
         }
         
-        Timer::after(Duration::from_millis(50)).await;
+        Timer::after(Duration::from_millis(20)).await;
     }
 }
 
