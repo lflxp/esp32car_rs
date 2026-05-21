@@ -5,7 +5,7 @@ use esp_println::println;
 
 extern crate alloc;
 
-pub static ESP_NOW_MOTOR_COMMAND: Signal<embassy_sync::blocking_mutex::raw::CriticalSectionRawMutex, MotorCommand> = Signal::new();
+pub static MOTOR_COMMAND_SIGNAL: Signal<embassy_sync::blocking_mutex::raw::CriticalSectionRawMutex, MotorCommand> = Signal::new();
 
 const COMMAND_TIMEOUT_MS: u64 = 300;
 
@@ -49,6 +49,26 @@ impl MotorCommand {
     
     pub fn is_stop(&self) -> bool {
         self.left_speed == 0 && self.right_speed == 0
+    }
+    
+    pub fn status_name(&self) -> &'static str {
+        if self.is_stop() {
+            "Stop"
+        } else if self.left_speed > 0 && self.right_speed > 0 {
+            if self.left_speed > 80 { "Forward" } else { "Slow Fwd" }
+        } else if self.left_speed < 0 && self.right_speed < 0 {
+            if self.left_speed < -80 { "Backward" } else { "Slow Bwd" }
+        } else if self.left_speed < 0 && self.right_speed > 0 {
+            "Turn Left"
+        } else if self.left_speed > 0 && self.right_speed < 0 {
+            "Turn Right"
+        } else if self.left_speed == 0 && self.right_speed != 0 {
+            if self.right_speed > 0 { "Spin R" } else { "Spin L" }
+        } else if self.left_speed != 0 && self.right_speed == 0 {
+            if self.left_speed > 0 { "Spin L" } else { "Spin R" }
+        } else {
+            "Unknown"
+        }
     }
 }
 
@@ -95,6 +115,10 @@ fn stop_motors(
     set_motor_direction(bin1, bin2, MotorDirection::Coast);
 }
 
+fn update_motor_display(status: &str) {
+    crate::display_manager::update_display_content(status, 1, 0);
+}
+
 #[embassy_executor::task]
 pub async fn drv8833_motor_control_task(
     mut ain1: Output<'static>,
@@ -113,16 +137,18 @@ pub async fn drv8833_motor_control_task(
     
     println!("DRV8833 Motor ready (heartbeat mode)");
     
+    update_motor_display("Motor: Ready");
+    
     let mut last_command_time: Option<Instant> = None;
+    let mut last_status: &'static str = "Ready";
     
     loop {
-        if let Some(cmd) = ESP_NOW_MOTOR_COMMAND.try_take() {
-            println!("Motor command: left={}, right={}", cmd.left_speed, cmd.right_speed);
+        if let Some(cmd) = MOTOR_COMMAND_SIGNAL.try_take() {
+            let status = cmd.status_name();
             
             if cmd.is_stop() {
                 stop_motors(&mut ain1, &mut ain2, &mut bin1, &mut bin2);
                 last_command_time = None;
-                println!("Motor: Stopped");
             } else {
                 let left_direction = if cmd.left_speed > 0 {
                     MotorDirection::Forward
@@ -144,7 +170,12 @@ pub async fn drv8833_motor_control_task(
                 set_motor_direction(&mut bin1, &mut bin2, right_direction);
                 
                 last_command_time = Some(Instant::now());
-                println!("Motor: L={:?} R={:?} (heartbeat)", left_direction, right_direction);
+            }
+            
+            if status != last_status {
+                println!("Motor: {}", status);
+                update_motor_display(&alloc::format!("Motor: {}", status));
+                last_status = status;
             }
         }
         
@@ -153,16 +184,21 @@ pub async fn drv8833_motor_control_task(
             if elapsed > Duration::from_millis(COMMAND_TIMEOUT_MS) {
                 stop_motors(&mut ain1, &mut ain2, &mut bin1, &mut bin2);
                 last_command_time = None;
-                println!("Motor: Timeout stopped (no command for {}ms)", COMMAND_TIMEOUT_MS);
+                
+                if last_status != "Stop" {
+                    println!("Motor: Timeout Stop");
+                    update_motor_display("Motor: Stop");
+                    last_status = "Stop";
+                }
             }
         }
         
-        Timer::after(Duration::from_millis(20)).await;
+        Timer::after(Duration::from_millis(5)).await;
     }
 }
 
 pub fn set_motor_command(cmd: MotorCommand) {
-    ESP_NOW_MOTOR_COMMAND.signal(cmd);
+    MOTOR_COMMAND_SIGNAL.signal(cmd);
 }
 
 pub const MSG_TYPE_MOTOR_CONTROL: u8 = 0x05;
@@ -177,6 +213,5 @@ pub const MOTOR_ACTION_STOP: u8 = 0x00;
 
 pub fn process_motor_message(action: u8) {
     let cmd = MotorCommand::from_action(action);
-    println!("Motor control: left={}, right={} (action=0x{:02X})", cmd.left_speed, cmd.right_speed, action);
     set_motor_command(cmd);
 }

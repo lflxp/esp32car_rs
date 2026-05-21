@@ -119,8 +119,8 @@ async fn main(spawner: Spawner) -> ! {
     spawner.spawn(rustdemo1::esp_now::esp_now_receiver_task(manager, receiver)).unwrap();
     println!("ESP-NOW receiver task started");
     
-    spawner.spawn(rustdemo1::esp_now::motor_action_handler_task()).unwrap();
-    println!("Motor action handler task started");
+    spawner.spawn(rustdemo1::esp_now::espnow_status_monitor_task()).unwrap();
+    println!("ESP-NOW status monitor started");
 
     // ============================================
     // BLE 蓝牙控制 (当前使用)
@@ -136,9 +136,10 @@ async fn main(spawner: Spawner) -> ! {
     spawner.spawn(rustdemo1::ble::ble_task(ble_connector)).unwrap();
     println!("BLE task started");
 
-    // 显示初始状态
-    rustdemo1::display_manager::update_display_content("ESP-NOW + BLE", 0, 0);
-    rustdemo1::display_manager::update_display_content("Waiting cmd...", 1, 0);
+    // 显示初始状态 (由各任务自动更新)
+    rustdemo1::display_manager::update_display_content("ESP-NOW: Init", 0, 0);
+    rustdemo1::display_manager::update_display_content("Motor: Ready", 1, 0);
+    rustdemo1::display_manager::update_display_content("BLE: Starting...", 2, 0);
 
     // 主循环 - ESP-NOW 控制电机，无需演示循环
     loop {

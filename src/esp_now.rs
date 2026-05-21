@@ -1,10 +1,8 @@
-use embassy_sync::signal::Signal;
 use esp_println::println;
 use esp_radio::esp_now::{BROADCAST_ADDRESS, EspNowManager, EspNowReceiver, PeerInfo};
+use embassy_time::{Duration, Timer, Instant};
 
 extern crate alloc;
-
-pub static ESP_NOW_RECEIVED_ACTION: Signal<embassy_sync::blocking_mutex::raw::CriticalSectionRawMutex, (u8, u8)> = Signal::new();
 
 pub const MSG_TYPE_MOTOR_CONTROL: u8 = 0x05;
 pub const DEVICE_MOTOR: u8 = 0x00;
@@ -22,6 +20,27 @@ pub const MOTOR_ACTION_TURN_LEFT: u8 = 0x03;
 pub const MOTOR_ACTION_TURN_RIGHT: u8 = 0x04;
 pub const MOTOR_ACTION_SLOW_FORWARD: u8 = 0x05;
 pub const MOTOR_ACTION_SLOW_BACKWARD: u8 = 0x06;
+
+static mut LAST_ESP_NOW_TIME: Option<Instant> = None;
+static mut ESP_NOW_MSG_COUNT: u32 = 0;
+
+fn update_espnow_display(status: &str) {
+    crate::display_manager::update_display_content(status, 0, 0);
+}
+
+pub fn get_espnow_status() -> &'static str {
+    unsafe {
+        if let Some(last_time) = LAST_ESP_NOW_TIME {
+            let elapsed = Instant::now().duration_since(last_time);
+            if elapsed < Duration::from_millis(500) {
+                return "OK";
+            } else if elapsed < Duration::from_secs(2) {
+                return "Idle";
+            }
+        }
+        "Wait"
+    }
+}
 
 #[repr(C, packed)]
 #[derive(Clone, Copy, Debug)]
@@ -77,46 +96,42 @@ impl MotorCmd {
 }
 
 pub fn process_esp_now_message(data: &[u8]) {
+    unsafe {
+        LAST_ESP_NOW_TIME = Some(Instant::now());
+        ESP_NOW_MSG_COUNT += 1;
+    }
+    
     if data.len() >= 4 {
         if let Some(msg) = EspNowMessage::from_bytes(data) {
-            println!("ESP-NOW: type=0x{:02X}, device=0x{:02X}, action=0x{:02X}", 
-                     msg.msg_type, msg.device, msg.action);
-            
             match msg.msg_type {
                 MSG_TYPE_MOTOR_CONTROL => {
                     if msg.device == DEVICE_MOTOR {
-                        println!("Motor control action: 0x{:02X}", msg.action);
-                        ESP_NOW_RECEIVED_ACTION.signal((msg.action, 100));
-                    } else {
-                        println!("Unknown device: 0x{:02X}", msg.device);
+                        let cmd = crate::drv8833::MotorCommand::from_action_with_speed(msg.action, 100);
+                        crate::drv8833::set_motor_command(cmd);
+                        update_espnow_display(&alloc::format!("ESP-NOW: #{:04}", unsafe { ESP_NOW_MSG_COUNT }));
                     }
                 }
-                _ => {
-                    println!("Unknown message type: 0x{:02X}", msg.msg_type);
-                }
+                _ => {}
             }
         }
     } else if data.len() >= 2 {
         if let Some(motor_cmd) = MotorCmd::from_bytes(data) {
-            println!("ESP-NOW MotorCmd: cmd=0x{:02X}, speed={}", motor_cmd.cmd, motor_cmd.speed);
-            
             let action = motor_cmd.to_action();
             let speed = motor_cmd.speed;
             
             let action_name = match motor_cmd.cmd {
-                MOTOR_CMD_FORWARD => "Forward",
-                MOTOR_CMD_BACKWARD => "Backward",
-                MOTOR_CMD_TURN_LEFT => "Turn Left",
-                MOTOR_CMD_TURN_RIGHT => "Turn Right",
+                MOTOR_CMD_FORWARD => "Fwd",
+                MOTOR_CMD_BACKWARD => "Bwd",
+                MOTOR_CMD_TURN_LEFT => "Left",
+                MOTOR_CMD_TURN_RIGHT => "Right",
                 MOTOR_CMD_STOP => "Stop",
-                _ => "Unknown",
+                _ => "???",
             };
             
-            println!("Motor: {} (speed={})", action_name, speed);
-            ESP_NOW_RECEIVED_ACTION.signal((action, speed));
+            let cmd = crate::drv8833::MotorCommand::from_action_with_speed(action, speed);
+            crate::drv8833::set_motor_command(cmd);
+            update_espnow_display(&alloc::format!("ESP-NOW: {} S{}", action_name, speed));
         }
-    } else {
-        println!("Invalid ESP-NOW message length: {} bytes", data.len());
     }
 }
 
@@ -125,14 +140,12 @@ pub async fn esp_now_receiver_task(
     manager: &'static EspNowManager<'static>,
     mut receiver: EspNowReceiver<'static>,
 ) {
-    println!("ESP-NOW receiver task started, waiting for messages...");
+    println!("ESP-NOW receiver task started");
+    update_espnow_display("ESP-NOW: Wait");
     
     loop {
         let received = receiver.receive_async().await;
         let data = received.data();
-        
-        println!("ESP-NOW Received from {:?}: {} bytes", 
-                 received.info.src_address, data.len());
         
         process_esp_now_message(data);
         
@@ -147,7 +160,7 @@ pub async fn esp_now_receiver_task(
                 });
                 
                 if result.is_ok() {
-                    println!("Added ESP-NOW peer: {:?}", received.info.src_address);
+                    println!("Peer added");
                 }
             }
         }
@@ -155,31 +168,23 @@ pub async fn esp_now_receiver_task(
 }
 
 #[embassy_executor::task]
-pub async fn motor_action_handler_task() {
-    println!("Motor action handler task started");
+pub async fn espnow_status_monitor_task() {
+    println!("ESP-NOW status monitor task started");
     
     loop {
-        let (action, speed) = ESP_NOW_RECEIVED_ACTION.wait().await;
+        let status = get_espnow_status();
+        let msg_count = unsafe { ESP_NOW_MSG_COUNT };
         
-        let action_name = match action {
-            MOTOR_ACTION_STOP => "Stop",
-            MOTOR_ACTION_FORWARD => "Forward",
-            MOTOR_ACTION_BACKWARD => "Backward",
-            MOTOR_ACTION_TURN_LEFT => "Turn Left",
-            MOTOR_ACTION_TURN_RIGHT => "Turn Right",
-            MOTOR_ACTION_SLOW_FORWARD => "Slow Forward",
-            MOTOR_ACTION_SLOW_BACKWARD => "Slow Backward",
-            _ => "Unknown",
-        };
+        match status {
+            "Idle" => {
+                update_espnow_display(&alloc::format!("ESP-NOW: Idle #{:04}", msg_count));
+            }
+            "Wait" => {
+                update_espnow_display(&alloc::format!("ESP-NOW: Wait #{:04}", msg_count));
+            }
+            _ => {}
+        }
         
-        println!("Processing motor action: {} (0x{:02X}) speed={}", action_name, action, speed);
-        
-        let cmd = crate::drv8833::MotorCommand::from_action_with_speed(action, speed);
-        crate::drv8833::set_motor_command(cmd);
-        
-        crate::display_manager::update_display_content(
-            &alloc::format!("Motor: {}", action_name),
-            0, 0
-        );
+        Timer::after(Duration::from_millis(500)).await;
     }
 }
