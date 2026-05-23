@@ -112,6 +112,50 @@ fn set_motor_direction(
     }
 }
 
+fn set_motor_with_pwm(
+    in1: &mut Output<'_>,
+    in2: &mut Output<'_>,
+    direction: MotorDirection,
+    speed: u8,
+    pwm_counter: u8,
+) {
+    if speed == 0 {
+        set_motor_direction(in1, in2, MotorDirection::Coast);
+        return;
+    }
+    
+    let is_on = pwm_counter < speed;
+    
+    match direction {
+        MotorDirection::Forward => {
+            if is_on {
+                in1.set_high();
+                in2.set_low();
+            } else {
+                in1.set_low();
+                in2.set_low();
+            }
+        }
+        MotorDirection::Backward => {
+            if is_on {
+                in1.set_low();
+                in2.set_high();
+            } else {
+                in1.set_low();
+                in2.set_low();
+            }
+        }
+        MotorDirection::Coast => {
+            in1.set_low();
+            in2.set_low();
+        }
+        MotorDirection::Brake => {
+            in1.set_high();
+            in2.set_high();
+        }
+    }
+}
+
 fn stop_motors(
     ain1: &mut Output<'_>,
     ain2: &mut Output<'_>,
@@ -142,22 +186,33 @@ pub async fn drv8833_motor_control_task(
         println!("DRV8833 nSLEEP enabled (chip awake)");
     }
     
-    println!("DRV8833 Motor ready");
+    println!("DRV8833 Motor ready (PWM speed control)");
     
     update_motor_display("Motor: Ready");
     
     let mut last_command_time: Option<Instant> = None;
     let mut last_status: &'static str = "Ready";
     
+    let mut pwm_counter: u8 = 0;
+    let mut current_speed: u8 = 0;
+    let mut current_left_direction = MotorDirection::Coast;
+    let mut current_right_direction = MotorDirection::Coast;
+    
     loop {
+        pwm_counter = pwm_counter.wrapping_add(1);
+        
         if let Some(cmd) = MOTOR_COMMAND_SIGNAL.try_take() {
             let status = cmd.status_name();
             
             if cmd.is_stop() {
-                stop_motors(&mut ain1, &mut ain2, &mut bin1, &mut bin2);
+                current_speed = 0;
+                current_left_direction = MotorDirection::Coast;
+                current_right_direction = MotorDirection::Coast;
                 last_command_time = None;
             } else {
-                let left_direction = if cmd.left_speed > 0 {
+                current_speed = crate::speed_control::get_speed();
+                
+                current_left_direction = if cmd.left_speed > 0 {
                     MotorDirection::Forward
                 } else if cmd.left_speed < 0 {
                     MotorDirection::Backward
@@ -165,16 +220,13 @@ pub async fn drv8833_motor_control_task(
                     MotorDirection::Coast
                 };
                 
-                let right_direction = if cmd.right_speed > 0 {
+                current_right_direction = if cmd.right_speed > 0 {
                     MotorDirection::Forward
                 } else if cmd.right_speed < 0 {
                     MotorDirection::Backward
                 } else {
                     MotorDirection::Coast
                 };
-                
-                set_motor_direction(&mut ain1, &mut ain2, left_direction);
-                set_motor_direction(&mut bin1, &mut bin2, right_direction);
                 
                 if crate::speed_control::is_micro_mode() {
                     last_command_time = Some(Instant::now());
@@ -184,16 +236,26 @@ pub async fn drv8833_motor_control_task(
             }
             
             if status != last_status {
-                println!("Motor: {}", status);
+                println!("Motor: {} (speed={})", status, current_speed);
                 update_motor_display(&alloc::format!("Motor: {}", status));
                 last_status = status;
             }
         }
         
+        if current_speed > 0 {
+            set_motor_with_pwm(&mut ain1, &mut ain2, current_left_direction, current_speed, pwm_counter);
+            set_motor_with_pwm(&mut bin1, &mut bin2, current_right_direction, current_speed, pwm_counter);
+        } else {
+            set_motor_direction(&mut ain1, &mut ain2, MotorDirection::Coast);
+            set_motor_direction(&mut bin1, &mut bin2, MotorDirection::Coast);
+        }
+        
         if let Some(last_time) = last_command_time {
             let elapsed = Instant::now().duration_since(last_time);
             if elapsed > Duration::from_millis(COMMAND_TIMEOUT_MS) {
-                stop_motors(&mut ain1, &mut ain2, &mut bin1, &mut bin2);
+                current_speed = 0;
+                current_left_direction = MotorDirection::Coast;
+                current_right_direction = MotorDirection::Coast;
                 last_command_time = None;
                 
                 if last_status != "Stop" {
@@ -204,7 +266,7 @@ pub async fn drv8833_motor_control_task(
             }
         }
         
-        Timer::after(Duration::from_millis(5)).await;
+        Timer::after(Duration::from_micros(100)).await;
     }
 }
 
