@@ -111,7 +111,7 @@ async fn main(spawner: Spawner) -> ! {
     
     let esp_now = interfaces.esp_now;
     esp_now.set_channel(6).unwrap();
-    println!("ESP-NOW initialized on channel 1");
+    println!("ESP-NOW initialized on channel 6");
     
     let (manager, _sender, receiver) = esp_now.split();
     let manager = mk_static!(esp_radio::esp_now::EspNowManager<'static>, manager);
@@ -139,7 +139,7 @@ async fn main(spawner: Spawner) -> ! {
     // 显示初始状态 (由各任务自动更新)
     rustdemo1::display_manager::update_display_content("ESP-NOW: Init", 0, 0);
     rustdemo1::display_manager::update_display_content("Motor: Ready", 1, 0);
-    rustdemo1::display_manager::update_display_content("BLE: Starting...", 2, 0);
+    rustdemo1::speed_control::set_speed(rustdemo1::speed_control::SPEED_DEFAULT);
 
     // 主循环 - ESP-NOW 控制电机，无需演示循环
     loop {
