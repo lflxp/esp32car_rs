@@ -7,7 +7,13 @@ extern crate alloc;
 
 pub static MOTOR_COMMAND_SIGNAL: Signal<embassy_sync::blocking_mutex::raw::CriticalSectionRawMutex, MotorCommand> = Signal::new();
 
-const COMMAND_TIMEOUT_MS: u64 = 300;
+const COMMAND_TIMEOUT_MS: u64 = 200;
+
+pub const MOTOR_ACTION_SPEED_UP: u8 = 0x10;
+pub const MOTOR_ACTION_SPEED_DOWN: u8 = 0x11;
+pub const MOTOR_ACTION_SPEED_RESET: u8 = 0x12;
+pub const MOTOR_ACTION_MODE_MICRO: u8 = 0x20;
+pub const MOTOR_ACTION_MODE_CONTINUOUS: u8 = 0x21;
 
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct MotorCommand {
@@ -21,13 +27,14 @@ impl MotorCommand {
     }
     
     pub fn from_action(action: u8) -> Self {
+        let speed = crate::speed_control::get_speed() as i16;
         match action {
-            0x01 => MotorCommand::new(100, 100),
-            0x02 => MotorCommand::new(-100, -100),
-            0x03 => MotorCommand::new(-80, 80),
-            0x04 => MotorCommand::new(80, -80),
-            0x05 => MotorCommand::new(50, 50),
-            0x06 => MotorCommand::new(-50, -50),
+            0x01 => MotorCommand::new(speed, speed),
+            0x02 => MotorCommand::new(-speed, -speed),
+            0x03 => MotorCommand::new(-speed, speed),
+            0x04 => MotorCommand::new(speed, -speed),
+            0x05 => MotorCommand::new(speed / 2, speed / 2),
+            0x06 => MotorCommand::new(-speed / 2, -speed / 2),
             0x00 => MotorCommand::new(0, 0),
             _ => MotorCommand::new(0, 0),
         }
@@ -128,14 +135,14 @@ pub async fn drv8833_motor_control_task(
     mut nsleep: Option<Output<'static>>,
 ) {
     println!("DRV8833 Motor control task started");
-    println!("Motor heartbeat timeout: {}ms", COMMAND_TIMEOUT_MS);
+    println!("Motor heartbeat timeout: {}ms (micro mode)", COMMAND_TIMEOUT_MS);
     
     if let Some(ref mut nsleep_pin) = nsleep {
         nsleep_pin.set_high();
         println!("DRV8833 nSLEEP enabled (chip awake)");
     }
     
-    println!("DRV8833 Motor ready (heartbeat mode)");
+    println!("DRV8833 Motor ready");
     
     update_motor_display("Motor: Ready");
     
@@ -169,7 +176,11 @@ pub async fn drv8833_motor_control_task(
                 set_motor_direction(&mut ain1, &mut ain2, left_direction);
                 set_motor_direction(&mut bin1, &mut bin2, right_direction);
                 
-                last_command_time = Some(Instant::now());
+                if crate::speed_control::is_micro_mode() {
+                    last_command_time = Some(Instant::now());
+                } else {
+                    last_command_time = None;
+                }
             }
             
             if status != last_status {
@@ -210,6 +221,35 @@ pub const MOTOR_ACTION_TURN_RIGHT: u8 = 0x04;
 pub const MOTOR_ACTION_SLOW_FORWARD: u8 = 0x05;
 pub const MOTOR_ACTION_SLOW_BACKWARD: u8 = 0x06;
 pub const MOTOR_ACTION_STOP: u8 = 0x00;
+
+pub fn set_motor_action(action: u8) {
+    match action {
+        MOTOR_ACTION_SPEED_UP => {
+            let new_speed = crate::speed_control::speed_up();
+            println!("Speed up: {}", new_speed);
+        }
+        MOTOR_ACTION_SPEED_DOWN => {
+            let new_speed = crate::speed_control::speed_down();
+            println!("Speed down: {}", new_speed);
+        }
+        MOTOR_ACTION_SPEED_RESET => {
+            let new_speed = crate::speed_control::speed_reset();
+            println!("Speed reset: {}", new_speed);
+        }
+        MOTOR_ACTION_MODE_MICRO => {
+            crate::speed_control::set_mode(crate::speed_control::MODE_MICRO);
+            println!("Mode: Micro (heartbeat timeout)");
+        }
+        MOTOR_ACTION_MODE_CONTINUOUS => {
+            crate::speed_control::set_mode(crate::speed_control::MODE_CONTINUOUS);
+            println!("Mode: Continuous (no timeout)");
+        }
+        _ => {
+            let cmd = MotorCommand::from_action(action);
+            set_motor_command(cmd);
+        }
+    }
+}
 
 pub fn process_motor_message(action: u8) {
     let cmd = MotorCommand::from_action(action);

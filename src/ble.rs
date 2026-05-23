@@ -23,6 +23,11 @@ pub const MOTOR_ACTION_TURN_LEFT: u8 = 0x03;
 pub const MOTOR_ACTION_TURN_RIGHT: u8 = 0x04;
 pub const MOTOR_ACTION_SLOW_FORWARD: u8 = 0x05;
 pub const MOTOR_ACTION_SLOW_BACKWARD: u8 = 0x06;
+pub const MOTOR_ACTION_SPEED_UP: u8 = 0x10;
+pub const MOTOR_ACTION_SPEED_DOWN: u8 = 0x11;
+pub const MOTOR_ACTION_SPEED_RESET: u8 = 0x12;
+pub const MOTOR_ACTION_MODE_MICRO: u8 = 0x20;
+pub const MOTOR_ACTION_MODE_CONTINUOUS: u8 = 0x21;
 
 pub static mut MOTOR_ACTION: u8 = 0x00;
 pub static mut MOTOR_STATUS: u8 = 0x00;
@@ -51,48 +56,61 @@ fn motor_control_write(_offset: usize, data: &[u8]) {
         return;
     }
     
-    let action = data[0];
-    println!("BLE: Received motor action 0x{:02X}", action);
-    
-    let valid_action = match action {
-        MOTOR_ACTION_STOP => true,
-        MOTOR_ACTION_FORWARD => true,
-        MOTOR_ACTION_BACKWARD => true,
-        MOTOR_ACTION_TURN_LEFT => true,
-        MOTOR_ACTION_TURN_RIGHT => true,
-        MOTOR_ACTION_SLOW_FORWARD => true,
-        MOTOR_ACTION_SLOW_BACKWARD => true,
-        _ => {
-            println!("BLE: Invalid action 0x{:02X}", action);
-            false
+    let action = if data[0] <= 0x21 {
+        data[0]
+    } else {
+        let text = core::str::from_utf8(data).unwrap_or("");
+        println!("BLE text command: '{}'", text);
+        
+        match text {
+            "s" | "S" => MOTOR_ACTION_STOP,
+            "f" | "F" => MOTOR_ACTION_FORWARD,
+            "b" | "B" => MOTOR_ACTION_BACKWARD,
+            "l" | "L" => MOTOR_ACTION_TURN_LEFT,
+            "r" | "R" => MOTOR_ACTION_TURN_RIGHT,
+            "sf" | "SF" | "Sf" | "sF" => MOTOR_ACTION_SLOW_FORWARD,
+            "sb" | "SB" | "Sb" | "sB" => MOTOR_ACTION_SLOW_BACKWARD,
+            "+" | "su" | "SU" | "Su" | "sU" => MOTOR_ACTION_SPEED_UP,
+            "-" | "sd" | "SD" | "Sd" | "sD" => MOTOR_ACTION_SPEED_DOWN,
+            "sr" | "SR" | "Sr" | "sR" => MOTOR_ACTION_SPEED_RESET,
+            "mm" | "MM" | "Mm" | "mM" => MOTOR_ACTION_MODE_MICRO,
+            "mc" | "MC" | "Mc" | "mC" => MOTOR_ACTION_MODE_CONTINUOUS,
+            _ => {
+                println!("BLE: Unknown text command '{}'", text);
+                return;
+            }
         }
     };
     
-    if valid_action {
-        unsafe { 
-            MOTOR_ACTION = action;
-            *addr_of_mut!(MOTOR_CONTROL_DATA) = [action];
-        }
-        crate::drv8833::set_motor_command(
-            crate::drv8833::MotorCommand::from_action(action)
-        );
-        
-        let action_name = match action {
-            MOTOR_ACTION_STOP => "Stop",
-            MOTOR_ACTION_FORWARD => "Forward",
-            MOTOR_ACTION_BACKWARD => "Backward",
-            MOTOR_ACTION_TURN_LEFT => "Turn Left",
-            MOTOR_ACTION_TURN_RIGHT => "Turn Right",
-            MOTOR_ACTION_SLOW_FORWARD => "Slow Forward",
-            MOTOR_ACTION_SLOW_BACKWARD => "Slow Backward",
-            _ => "Unknown",
-        };
-        
-        crate::display_manager::update_display_content(
-            &alloc::format!("BLE: {}", action_name),
-            0, 0
-        );
+    println!("BLE byte: 0x{:02X} -> action: 0x{:02X}", data[0], action);
+    
+    unsafe { 
+        MOTOR_ACTION = action;
+        *addr_of_mut!(MOTOR_CONTROL_DATA) = [action];
     }
+    
+    crate::drv8833::set_motor_action(action);
+    
+    let action_name = match action {
+        MOTOR_ACTION_STOP => "Stop",
+        MOTOR_ACTION_FORWARD => "Forward",
+        MOTOR_ACTION_BACKWARD => "Backward",
+        MOTOR_ACTION_TURN_LEFT => "Turn Left",
+        MOTOR_ACTION_TURN_RIGHT => "Turn Right",
+        MOTOR_ACTION_SLOW_FORWARD => "Slow Forward",
+        MOTOR_ACTION_SLOW_BACKWARD => "Slow Backward",
+        MOTOR_ACTION_SPEED_UP => "Speed Up",
+        MOTOR_ACTION_SPEED_DOWN => "Speed Down",
+        MOTOR_ACTION_SPEED_RESET => "Speed Reset",
+        MOTOR_ACTION_MODE_MICRO => "Mode: Micro",
+        MOTOR_ACTION_MODE_CONTINUOUS => "Mode: Continuous",
+        _ => "Unknown",
+    };
+    
+    crate::display_manager::update_display_content(
+        &alloc::format!("BLE: {}", action_name),
+        0, 0
+    );
 }
 
 fn motor_status_read(offset: usize, data: &mut [u8]) -> usize {

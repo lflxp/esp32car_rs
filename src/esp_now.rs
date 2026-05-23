@@ -106,8 +106,7 @@ pub fn process_esp_now_message(data: &[u8]) {
             match msg.msg_type {
                 MSG_TYPE_MOTOR_CONTROL => {
                     if msg.device == DEVICE_MOTOR {
-                        let cmd = crate::drv8833::MotorCommand::from_action_with_speed(msg.action, 100);
-                        crate::drv8833::set_motor_command(cmd);
+                        crate::drv8833::set_motor_action(msg.action);
                         update_espnow_display(&alloc::format!("ESP-NOW: #{:04}", unsafe { ESP_NOW_MSG_COUNT }));
                     }
                 }
@@ -117,7 +116,6 @@ pub fn process_esp_now_message(data: &[u8]) {
     } else if data.len() >= 2 {
         if let Some(motor_cmd) = MotorCmd::from_bytes(data) {
             let action = motor_cmd.to_action();
-            let speed = motor_cmd.speed;
             
             let action_name = match motor_cmd.cmd {
                 MOTOR_CMD_FORWARD => "Fwd",
@@ -128,10 +126,13 @@ pub fn process_esp_now_message(data: &[u8]) {
                 _ => "???",
             };
             
-            let cmd = crate::drv8833::MotorCommand::from_action_with_speed(action, speed);
-            crate::drv8833::set_motor_command(cmd);
+            crate::drv8833::set_motor_action(action);
+            let speed = crate::speed_control::get_speed();
             update_espnow_display(&alloc::format!("ESP-NOW: {} S{}", action_name, speed));
         }
+    } else if data.len() >= 1 {
+        crate::drv8833::set_motor_action(data[0]);
+        update_espnow_display(&alloc::format!("ESP-NOW: #{:04}", unsafe { ESP_NOW_MSG_COUNT }));
     }
 }
 
