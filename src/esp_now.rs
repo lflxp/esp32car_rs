@@ -101,6 +101,11 @@ pub fn process_esp_now_message(data: &[u8]) {
         ESP_NOW_MSG_COUNT += 1;
     }
     
+    if is_text_format(data) {
+        process_text_command(data);
+        return;
+    }
+    
     if data.len() >= 4 {
         if let Some(msg) = EspNowMessage::from_bytes(data) {
             match msg.msg_type {
@@ -133,6 +138,50 @@ pub fn process_esp_now_message(data: &[u8]) {
     } else if data.len() >= 1 {
         crate::drv8833::set_motor_action(data[0]);
         update_espnow_display(&alloc::format!("ESP-NOW: #{:04}", unsafe { ESP_NOW_MSG_COUNT }));
+    }
+}
+
+fn is_text_format(data: &[u8]) -> bool {
+    if data.is_empty() {
+        return false;
+    }
+    
+    data.iter().all(|&b| b >= 0x20 && b <= 0x7E)
+}
+
+fn process_text_command(data: &[u8]) {
+    let text = core::str::from_utf8(data).unwrap_or("");
+    println!("ESP-NOW text command: '{}'", text);
+    
+    match text {
+        "su" | "+" => {
+            let new_speed = crate::speed_control::speed_up();
+            println!("Speed up: {}", new_speed);
+            update_espnow_display(&alloc::format!("ESP-NOW: Spd+={}", new_speed));
+        }
+        "sd" | "-" => {
+            let new_speed = crate::speed_control::speed_down();
+            println!("Speed down: {}", new_speed);
+            update_espnow_display(&alloc::format!("ESP-NOW: Spd-={}", new_speed));
+        }
+        "sr" => {
+            let new_speed = crate::speed_control::speed_reset();
+            println!("Speed reset: {}", new_speed);
+            update_espnow_display(&alloc::format!("ESP-NOW: Spd={}", new_speed));
+        }
+        "mm" => {
+            crate::speed_control::set_mode(crate::speed_control::MODE_MICRO);
+            println!("Mode: Micro");
+            update_espnow_display("ESP-NOW: Mode=M");
+        }
+        "mc" => {
+            crate::speed_control::set_mode(crate::speed_control::MODE_CONTINUOUS);
+            println!("Mode: Continuous");
+            update_espnow_display("ESP-NOW: Mode=C");
+        }
+        _ => {
+            println!("ESP-NOW: Unknown text command '{}'", text);
+        }
     }
 }
 
