@@ -14,7 +14,7 @@ use core::ptr::{addr_of, addr_of_mut};
 
 extern crate alloc;
 
-pub const DEVICE_NAME: &str = "ESP32-C3-Car";
+pub const DEVICE_NAME: &str = "ESP32-S3-Car";
 
 pub const MOTOR_ACTION_STOP: u8 = 0x00;
 pub const MOTOR_ACTION_FORWARD: u8 = 0x01;

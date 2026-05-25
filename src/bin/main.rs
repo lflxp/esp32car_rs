@@ -31,23 +31,23 @@ async fn main(spawner: Spawner) -> ! {
     let config = esp_hal::Config::default().with_cpu_clock(CpuClock::max());
     let peripherals = esp_hal::init(config);
 
-    esp_alloc::heap_allocator!(size: 80 * 1024);
+    esp_alloc::heap_allocator!(size: 120 * 1024);
 
     let timg0 = TimerGroup::new(peripherals.TIMG0);
     let sw_int = SoftwareInterruptControl::new(peripherals.SW_INTERRUPT);
-    esp_rtos::start(timg0.timer0, sw_int.software_interrupt0);
+    esp_rtos::start(timg0.timer0);
 
-    println!("ESP32-C3 initialized!");
+    println!("ESP32-S3 UNO initialized!");
 
     // I2C for SSD1306 OLED (100kHz)
-    // GPIO10 = SDA, GPIO7 = SCL (避免使用 Strapping Pins GPIO8/GPIO9)
+    // GPIO8 = SDA, GPIO9 = SCL (ESP32-S3 UNO标准I2C引脚)
     let i2c: I2c<'_, esp_hal::Async> = I2c::new(peripherals.I2C0, Config::default())
         .expect("Failed to initialize I2C")
-        .with_sda(peripherals.GPIO10)
-        .with_scl(peripherals.GPIO7)
+        .with_sda(peripherals.GPIO8)
+        .with_scl(peripherals.GPIO9)
         .into_async();
     
-    println!("I2C initialized on GPIO10(SDA) and GPIO7(SCL)");
+    println!("I2C initialized on GPIO8(SDA) and GPIO9(SCL)");
     
     // Start display task
     spawner.spawn(display_task(i2c)).unwrap();
@@ -89,9 +89,16 @@ async fn main(spawner: Spawner) -> ! {
     // GPIO4 -> nSLEEP (Sleep mode, LOW=sleep, HIGH=awake)
     let drv_ain1 = Output::new(peripherals.GPIO0, Level::Low, OutputConfig::default());
     let drv_ain2 = Output::new(peripherals.GPIO1, Level::Low, OutputConfig::default());
-    let drv_bin1 = Output::new(peripherals.GPIO2, Level::Low, OutputConfig::default());
-    let drv_bin2 = Output::new(peripherals.GPIO3, Level::Low, OutputConfig::default());
+    let drv_bin1 = Output::new(peripherals.GPIO6, Level::Low, OutputConfig::default());
+    let drv_bin2 = Output::new(peripherals.GPIO7, Level::Low, OutputConfig::default());
     let drv_nsleep = Some(Output::new(peripherals.GPIO4, Level::Low, OutputConfig::default()));
+    
+    // GPIO5 -> Buzzer (蜂鸣器控制)
+    let buzzer_pin = Output::new(peripherals.GPIO5, Level::High, OutputConfig::default());
+    println!("Buzzer initialized on GPIO5");
+    
+    spawner.spawn(rustdemo1::buzzer::buzzer_task(buzzer_pin)).unwrap();
+    println!("Buzzer task started");
     
     spawner.spawn(rustdemo1::drv8833::drv8833_motor_control_task(
         drv_ain1, drv_ain2,
@@ -104,23 +111,23 @@ async fn main(spawner: Spawner) -> ! {
     // ESP-NOW 远程控制 (当前使用)
     // ============================================
     let esp_radio_ctrl = &*mk_static!(Controller<'static>, esp_radio::init().unwrap());
-    let wifi = peripherals.WIFI;
-    let (mut controller, interfaces) = esp_radio::wifi::new(&esp_radio_ctrl, wifi, Default::default()).unwrap();
-    controller.set_mode(esp_radio::wifi::WifiMode::Sta).unwrap();
-    controller.start().unwrap();
+    // let wifi = peripherals.WIFI;
+    // let (mut controller, interfaces) = esp_radio::wifi::new(&esp_radio_ctrl, wifi, Default::default()).unwrap();
+    // controller.set_mode(esp_radio::wifi::WifiMode::Sta).unwrap();
+    // controller.start().unwrap();
     
-    let esp_now = interfaces.esp_now;
-    esp_now.set_channel(6).unwrap();
-    println!("ESP-NOW initialized on channel 6");
+    // let esp_now = interfaces.esp_now;
+    // esp_now.set_channel(6).unwrap();
+    // println!("ESP-NOW initialized on channel 6");
     
-    let (manager, _sender, receiver) = esp_now.split();
-    let manager = mk_static!(esp_radio::esp_now::EspNowManager<'static>, manager);
+    // let (manager, _sender, receiver) = esp_now.split();
+    // let manager = mk_static!(esp_radio::esp_now::EspNowManager<'static>, manager);
     
-    spawner.spawn(rustdemo1::esp_now::esp_now_receiver_task(manager, receiver)).unwrap();
-    println!("ESP-NOW receiver task started");
+    // spawner.spawn(rustdemo1::esp_now::esp_now_receiver_task(manager, receiver)).unwrap();
+    // println!("ESP-NOW receiver task started");
     
-    spawner.spawn(rustdemo1::esp_now::espnow_status_monitor_task()).unwrap();
-    println!("ESP-NOW status monitor started");
+    // spawner.spawn(rustdemo1::esp_now::espnow_status_monitor_task()).unwrap();
+    // println!("ESP-NOW status monitor started");
 
     // ============================================
     // BLE 蓝牙控制 (当前使用)
@@ -137,7 +144,7 @@ async fn main(spawner: Spawner) -> ! {
     println!("BLE task started");
 
     // 显示初始状态 (由各任务自动更新)
-    rustdemo1::display_manager::update_display_content("ESP-NOW: Init", 0, 0);
+    // rustdemo1::display_manager::update_display_content("ESP-NOW: Init", 0, 0);
     rustdemo1::display_manager::update_display_content("Motor: Ready", 1, 0);
     rustdemo1::speed_control::set_speed(rustdemo1::speed_control::SPEED_DEFAULT);
 
@@ -165,7 +172,7 @@ pub async fn display_task(i2c: esp_hal::i2c::master::I2c<'static, esp_hal::Async
             
             let _ = display.clear(BinaryColor::Off);
             let style = MonoTextStyle::new(&FONT_6X10, BinaryColor::On);
-            let _ = Text::new("ESP32-C3", Point::new(0, 6), style).draw(&mut display);
+            let _ = Text::new("ESP32-S3", Point::new(0, 6), style).draw(&mut display);
             let _ = Text::new("TB6612 Ready", Point::new(0, 18), style).draw(&mut display);
             let _ = display.flush();
             
@@ -174,7 +181,7 @@ pub async fn display_task(i2c: esp_hal::i2c::master::I2c<'static, esp_hal::Async
         Err(_) => {
             println!("ERROR: Failed to initialize display");
             println!("Possible causes:");
-            println!("  1. Check wiring: SDA->GPIO10, SCL->GPIO7");
+            println!("  1. Check wiring: SDA->GPIO8, SCL->GPIO9");
             println!("  2. Add pull-up resistors (4.7k-10k) on SDA/SCL");
             println!("  3. Check SSD1306 I2C address (0x3C or 0x3D)");
             println!("  4. Verify SSD1306 power supply (3.3V or 5V)");
