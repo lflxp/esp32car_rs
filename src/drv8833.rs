@@ -306,6 +306,13 @@ pub fn set_motor_action(action: u8) {
             crate::speed_control::set_mode(crate::speed_control::MODE_CONTINUOUS);
             println!("Mode: Continuous (no timeout)");
         }
+        MOTOR_ACTION_FORWARD | MOTOR_ACTION_BACKWARD | MOTOR_ACTION_TURN_LEFT | 
+        MOTOR_ACTION_TURN_RIGHT | MOTOR_ACTION_SLOW_FORWARD | MOTOR_ACTION_SLOW_BACKWARD | 
+        MOTOR_ACTION_STOP => {
+            crate::buzzer::beep();
+            let cmd = MotorCommand::from_action(action);
+            set_motor_command(cmd);
+        }
         _ => {
             let cmd = MotorCommand::from_action(action);
             set_motor_command(cmd);

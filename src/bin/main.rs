@@ -78,6 +78,13 @@ async fn main(spawner: Spawner) -> ! {
     // println!("TB6612 Motor control task started (GPIO0-6)");
 
     // ============================================
+    // Buzzer 蜂鸣器 (GPIO5)
+    // ============================================
+    let buzzer_pin = Output::new(peripherals.GPIO5, Level::High, OutputConfig::default());
+    spawner.spawn(rustdemo1::buzzer::buzzer_task(buzzer_pin)).unwrap();
+    println!("Buzzer task started (GPIO5)");
+
+    // ============================================
     // DRV8833 Motor Driver (当前使用)
     // ============================================
     // DRV8833 只需要 5 个引脚: AIN1, AIN2, BIN1, BIN2, nSLEEP
