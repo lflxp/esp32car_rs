@@ -202,7 +202,7 @@ pub async fn esp_now_receiver_task(
         if received.info.dst_address == BROADCAST_ADDRESS {
             if !manager.peer_exists(&received.info.src_address) {
                 let result = manager.add_peer(PeerInfo {
-                    interface: esp_radio::esp_now::EspNowWifiInterface::Sta,
+                    interface: esp_radio::esp_now::EspNowWifiInterface::Ap,
                     peer_address: received.info.src_address,
                     lmk: None,
                     channel: None,

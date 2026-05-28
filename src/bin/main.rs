@@ -113,12 +113,14 @@ async fn main(spawner: Spawner) -> ! {
     let esp_radio_ctrl = &*mk_static!(Controller<'static>, esp_radio::init().unwrap());
     let wifi = peripherals.WIFI;
     let (mut controller, interfaces) = esp_radio::wifi::new(&esp_radio_ctrl, wifi, Default::default()).unwrap();
-    controller.set_mode(esp_radio::wifi::WifiMode::Sta).unwrap();
+
+    // controller.set_mode(esp_radio::wifi::WifiMode::Sta).unwrap(); 
+    controller.set_mode(esp_radio::wifi::WifiMode::Ap).unwrap();
     controller.start().unwrap();
     
     let esp_now = interfaces.esp_now;
-    esp_now.set_channel(6).unwrap();
-    println!("ESP-NOW initialized on channel 6");
+    // esp_now.set_channel(6).unwrap();
+    println!("ESP-NOW initialized (AP mode, channel auto)");
     
     let (manager, _sender, receiver) = esp_now.split();
     let manager = mk_static!(esp_radio::esp_now::EspNowManager<'static>, manager);
