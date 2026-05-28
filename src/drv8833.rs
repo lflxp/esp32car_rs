@@ -29,12 +29,12 @@ impl MotorCommand {
     pub fn from_action(action: u8) -> Self {
         let speed = crate::speed_control::get_speed() as i16;
         match action {
-            0x01 => MotorCommand::new(speed, speed),
-            0x02 => MotorCommand::new(-speed, -speed),
+            0x01 => MotorCommand::new(-speed, -speed),
+            0x02 => MotorCommand::new(speed, speed),
             0x03 => MotorCommand::new(-speed, speed),
             0x04 => MotorCommand::new(speed, -speed),
-            0x05 => MotorCommand::new(speed / 2, speed / 2),
-            0x06 => MotorCommand::new(-speed / 2, -speed / 2),
+            0x05 => MotorCommand::new(-speed / 2, -speed / 2),
+            0x06 => MotorCommand::new(speed / 2, speed / 2),
             0x00 => MotorCommand::new(0, 0),
             _ => MotorCommand::new(0, 0),
         }
@@ -43,12 +43,12 @@ impl MotorCommand {
     pub fn from_action_with_speed(action: u8, speed: u8) -> Self {
         let speed_val = speed as i16;
         match action {
-            0x01 => MotorCommand::new(speed_val, speed_val),
-            0x02 => MotorCommand::new(-speed_val, -speed_val),
+            0x01 => MotorCommand::new(-speed_val, -speed_val),
+            0x02 => MotorCommand::new(speed_val, speed_val),
             0x03 => MotorCommand::new(-speed_val, speed_val),
             0x04 => MotorCommand::new(speed_val, -speed_val),
-            0x05 => MotorCommand::new(speed_val / 2, speed_val / 2),
-            0x06 => MotorCommand::new(-speed_val / 2, -speed_val / 2),
+            0x05 => MotorCommand::new(-speed_val / 2, -speed_val / 2),
+            0x06 => MotorCommand::new(speed_val / 2, speed_val / 2),
             0x00 => MotorCommand::new(0, 0),
             _ => MotorCommand::new(0, 0),
         }
@@ -283,6 +283,7 @@ pub const MOTOR_ACTION_TURN_RIGHT: u8 = 0x04;
 pub const MOTOR_ACTION_SLOW_FORWARD: u8 = 0x05;
 pub const MOTOR_ACTION_SLOW_BACKWARD: u8 = 0x06;
 pub const MOTOR_ACTION_STOP: u8 = 0x00;
+pub const MOTOR_ACTION_BUZZER_TEST: u8 = 0x30;
 
 pub fn set_motor_action(action: u8) {
     match action {
@@ -305,6 +306,10 @@ pub fn set_motor_action(action: u8) {
         MOTOR_ACTION_MODE_CONTINUOUS => {
             crate::speed_control::set_mode(crate::speed_control::MODE_CONTINUOUS);
             println!("Mode: Continuous (no timeout)");
+        }
+        MOTOR_ACTION_BUZZER_TEST => {
+            crate::buzzer::beep();
+            println!("Buzzer test: beep!");
         }
         MOTOR_ACTION_FORWARD | MOTOR_ACTION_BACKWARD | MOTOR_ACTION_TURN_LEFT | 
         MOTOR_ACTION_TURN_RIGHT | MOTOR_ACTION_SLOW_FORWARD | MOTOR_ACTION_SLOW_BACKWARD | 

@@ -179,6 +179,11 @@ fn process_text_command(data: &[u8]) {
             println!("Mode: Continuous");
             update_espnow_display("ESP-NOW: Mode=C");
         }
+        "bz" => {
+            crate::buzzer::beep();
+            println!("Buzzer test: beep!");
+            update_espnow_display("ESP-NOW: Buzzer!");
+        }
         _ => {
             println!("ESP-NOW: Unknown text command '{}'", text);
         }
