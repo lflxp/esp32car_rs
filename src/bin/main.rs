@@ -135,16 +135,16 @@ async fn main(spawner: Spawner) -> ! {
     // BLE 蓝牙控制 (已禁用 - AP模式下BLE无法工作)
     // ============================================
     // ESP32-C3 WiFi和BLE共享射频资源，AP模式下BLE无法初始化
-    // let bluetooth = peripherals.BT;
-    // let ble_connector = esp_radio::ble::controller::BleConnector::new(
-    //     esp_radio_ctrl, 
-    //     bluetooth, 
-    //     esp_radio::ble::Config::default()
-    // ).expect("Failed to create BLE connector");
-    // println!("BLE connector created");
+    let bluetooth = peripherals.BT;
+    let ble_connector = esp_radio::ble::controller::BleConnector::new(
+        esp_radio_ctrl, 
+        bluetooth, 
+        esp_radio::ble::Config::default()
+    ).expect("Failed to create BLE connector");
+    println!("BLE connector created");
     
-    // spawner.spawn(rustdemo1::ble::ble_task(ble_connector)).unwrap();
-    // println!("BLE task started");
+    spawner.spawn(rustdemo1::ble::ble_task(ble_connector)).unwrap();
+    println!("BLE task started");
 
     // 显示初始状态 (由各任务自动更新)
     rustdemo1::display_manager::update_display_content("ESP-NOW: Init", 0, 0);
