@@ -82,15 +82,16 @@ async fn main(spawner: Spawner) -> ! {
     // ============================================
     // DRV8833 只需要 5 个引脚: AIN1, AIN2, BIN1, BIN2, nSLEEP
     // 不需要单独的 PWM 引脚，PWM 信号直接加在 IN1/IN2 上
-    // GPIO0 -> AIN1 (Motor A input 1, 兼容PWM)
-    // GPIO1 -> AIN2 (Motor A input 2, 兼容PWM)
-    // GPIO2 -> BIN1 (Motor B input 1, 兼容PWM)
+    // GPIO1 -> AIN1 (Motor A input 1, 兼容PWM)
+    // GPIO2 -> AIN2 (Motor A input 2, 兼容PWM)
+    // GPIO0 -> BIN1 (Motor B input 1, 兼容PWM)
     // GPIO3 -> BIN2 (Motor B input 2, 兼容PWM)
     // GPIO4 -> nSLEEP (Sleep mode, LOW=sleep, HIGH=awake)
-    let drv_ain1 = Output::new(peripherals.GPIO0, Level::Low, OutputConfig::default());
-    let drv_ain2 = Output::new(peripherals.GPIO1, Level::Low, OutputConfig::default());
-    let drv_bin1 = Output::new(peripherals.GPIO6, Level::Low, OutputConfig::default());
-    let drv_bin2 = Output::new(peripherals.GPIO7, Level::Low, OutputConfig::default());
+    // 注意: ESP32-S3 的 GPIO6-11 是 Flash 引脚，不能用作 GPIO
+    let drv_ain1 = Output::new(peripherals.GPIO1, Level::Low, OutputConfig::default());
+    let drv_ain2 = Output::new(peripherals.GPIO2, Level::Low, OutputConfig::default());
+    let drv_bin1 = Output::new(peripherals.GPIO0, Level::Low, OutputConfig::default());
+    let drv_bin2 = Output::new(peripherals.GPIO3, Level::Low, OutputConfig::default());
     let drv_nsleep = Some(Output::new(peripherals.GPIO4, Level::Low, OutputConfig::default()));
     
     // GPIO5 -> Buzzer (蜂鸣器控制)
@@ -105,7 +106,7 @@ async fn main(spawner: Spawner) -> ! {
         drv_bin1, drv_bin2,
         drv_nsleep
     )).unwrap();
-    println!("DRV8833 Motor control task started (GPIO0-4)");
+    println!("DRV8833 Motor control task started (GPIO0-4: AIN1=GPIO1, AIN2=GPIO2, BIN1=GPIO0, BIN2=GPIO3, nSLEEP=GPIO4)");
 
     // ============================================
     // ESP-NOW 远程控制 (当前使用)

@@ -179,7 +179,7 @@ pub async fn drv8833_motor_control_task(
     mut nsleep: Option<Output<'static>>,
 ) {
     println!("DRV8833 Motor control task started");
-    println!("Motor heartbeat timeout: {}ms (micro mode)", COMMAND_TIMEOUT_MS);
+    println!("Motor mode: Continuous (no timeout), heartbeat timeout: {}ms for micro mode", COMMAND_TIMEOUT_MS);
     
     if let Some(ref mut nsleep_pin) = nsleep {
         nsleep_pin.set_high();

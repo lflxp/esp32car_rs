@@ -11,7 +11,7 @@ pub const MODE_MICRO: u8 = 0x00;
 pub const MODE_CONTINUOUS: u8 = 0x01;
 
 static CURRENT_SPEED: AtomicU8 = AtomicU8::new(SPEED_DEFAULT);
-static CURRENT_MODE: AtomicU8 = AtomicU8::new(MODE_MICRO);
+static CURRENT_MODE: AtomicU8 = AtomicU8::new(MODE_CONTINUOUS);
 
 fn update_speed_display() {
     let speed = get_speed();
